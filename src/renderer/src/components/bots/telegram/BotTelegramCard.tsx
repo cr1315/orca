@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import { useConfirmationDialog } from '@/components/dismiss/confirmation/confirmation-dialog-context'
 import { TelegramIcon } from '@/components/icons/TelegramIcon'
-import { Button } from '@/components/ui/button'
+import { BotConnectorNotice } from '../BotConnectorNotice'
 import { useTranslate } from '@/i18n/use-translate'
 import { botTelegramCalls } from '@/lib/bot-connector-host-calls'
 import { refreshBotTelegram, useBotTelegram } from '@/lib/bot-telegram-state'
@@ -10,7 +10,6 @@ import { openAppHttpLink } from '@/lib/browser/navigation/app-http-link-open'
 import { botMemberSource, type Bot, type BotTelegramLink } from '../../../../../shared/bot-types'
 import { CONNECTOR_CLIENT_LIMITS } from '../../../../../shared/connectors/connector-cloud-contract'
 import { LOCAL_EXECUTION_HOST_ID } from '../../../../../shared/execution-host/execution-host'
-import { AttentionDot } from '../AttentionDot'
 import { copyConnectorDiagnostics } from '../bot-connector-diagnostics-copy'
 import { BotConnectorRow } from '../BotConnectorRow'
 import { BotConnectorSection } from '../bot-connector-people'
@@ -38,30 +37,6 @@ async function runCardAction(
   } finally {
     setBusy(false)
   }
-}
-
-function TelegramNoticeStrip({
-  actionLabel,
-  disabled,
-  onAction,
-  children
-}: {
-  actionLabel: string
-  disabled?: boolean
-  onAction: () => void
-  children: React.ReactNode
-}): React.JSX.Element {
-  return (
-    <div className="mb-3 flex items-start gap-2 rounded-[10px] border border-border bg-card px-3 py-2.5 text-xs leading-relaxed text-muted-foreground">
-      <span className="mt-1.5 flex shrink-0">
-        <AttentionDot />
-      </span>
-      <div className="min-w-0 flex-1">{children}</div>
-      <Button size="xs" variant="outline" disabled={disabled} onClick={onAction}>
-        {actionLabel}
-      </Button>
-    </div>
-  )
 }
 
 export function BotTelegramCard({
@@ -250,7 +225,7 @@ export function BotTelegramCard({
 
   const lead =
     face.kind === 'privacy-on' ? (
-      <TelegramNoticeStrip
+      <BotConnectorNotice
         actionLabel={t('bots.telegram.card.check', 'Check')}
         disabled={busy}
         onAction={checkPrivacy}
@@ -262,9 +237,9 @@ export function BotTelegramCard({
             { name: bot.name, ...HOW_TO_ASK_ESCAPED }
           )}
         />
-      </TelegramNoticeStrip>
+      </BotConnectorNotice>
     ) : face.kind === 'conflict' ? (
-      <TelegramNoticeStrip
+      <BotConnectorNotice
         actionLabel={t('bots.telegram.card.retry', 'Retry')}
         disabled={busy}
         onAction={retryPolling}
@@ -274,17 +249,17 @@ export function BotTelegramCard({
           'Another app or computer is polling {{handle}}. Stop the other connection, then retry.',
           { handle: face.handle }
         )}
-      </TelegramNoticeStrip>
+      </BotConnectorNotice>
     ) : face.kind === 'unclaimed' ? (
-      <TelegramNoticeStrip
+      <BotConnectorNotice
         actionLabel={t('bots.telegram.card.finishSetup', 'Finish setup')}
         disabled={busy}
         onAction={finishSetup}
       >
         {t('bots.telegram.card.waitingForPairCode', 'Waiting for the pair code')}
-      </TelegramNoticeStrip>
+      </BotConnectorNotice>
     ) : face.kind === 'auth-error' ? (
-      <TelegramNoticeStrip
+      <BotConnectorNotice
         actionLabel={t('bots.telegram.card.reconnect', 'Reconnect')}
         disabled={busy}
         onAction={reconnectBot}
@@ -294,7 +269,7 @@ export function BotTelegramCard({
           'Telegram rejected the token for {{handle}}. Reconnect to continue.',
           { handle: face.handle }
         )}
-      </TelegramNoticeStrip>
+      </BotConnectorNotice>
     ) : null
 
   return (
