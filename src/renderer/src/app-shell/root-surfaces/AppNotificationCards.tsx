@@ -1,3 +1,4 @@
+import { isAgentCliPromptBlocked } from '@/store/slices/runtime-host-updates/agent-cli-update-check-scope'
 import { resolveAgentCliUpdateMode } from '../../../../shared/updater/agent-cli-update-mode'
 import { Suspense, type JSX } from 'react'
 import type { TopLevelView } from '../../../../shared/ui-chrome/ui-chrome-types'
@@ -54,6 +55,7 @@ export function AppNotificationCards({
   const invite = useAppStore(
     (s) =>
       s.agentCliUpdatePromptPending &&
+      !isAgentCliPromptBlocked(s) &&
       s.settings?.agentCliUpdateMode === undefined &&
       s.settings?.checkAgentCliUpdates === undefined
   )

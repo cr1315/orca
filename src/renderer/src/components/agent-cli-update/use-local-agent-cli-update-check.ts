@@ -1,3 +1,4 @@
+import { isAgentCliPromptBlocked } from '@/store/slices/runtime-host-updates/agent-cli-update-check-scope'
 import { isPairedWebClientWindow } from '@/app-shell/chrome/desktop-window-chrome'
 import { useEffect } from 'react'
 import {
@@ -18,8 +19,10 @@ const PERIODIC_CHECK_INTERVAL_MS = 60 * 60_000
 export function useLocalAgentCliUpdateCheck(): void {
   const settingsLoaded = useAppStore((s) => s.settings !== null)
   const mode = useAppStore((s) => resolveAgentCliUpdateMode(s.settings))
+  const blocked = useAppStore(isAgentCliPromptBlocked)
   const promptOnly =
     useAppStore((s) => needsAgentCliUpdateChoice(s.settings)) &&
+    !blocked &&
     !isPairedWebClientWindow() &&
     !!window.api?.agentCliAutoUpdate
   const enabled = mode !== 'off' || promptOnly
@@ -33,6 +36,9 @@ export function useLocalAgentCliUpdateCheck(): void {
   const checkAgentCliUpdates = appStoreActions.checkAgentCliUpdates
   const clearAgentCliUpdates = appStoreActions.clearAgentCliUpdates
   useEffect(() => {
+    if (blocked && useAppStore.getState().agentCliUpdatePromptPending) {
+      appStoreActions.dismissAgentCliUpdatePrompt()
+    }
     if (!settingsLoaded) {
       return
     }
@@ -68,5 +74,13 @@ export function useLocalAgentCliUpdateCheck(): void {
       window.clearTimeout(timer)
       stopInterval?.()
     }
-  }, [checkAgentCliUpdates, clearAgentCliUpdates, enabled, settingsLoaded, auto, promptOnly])
+  }, [
+    checkAgentCliUpdates,
+    clearAgentCliUpdates,
+    enabled,
+    settingsLoaded,
+    auto,
+    promptOnly,
+    blocked
+  ])
 }

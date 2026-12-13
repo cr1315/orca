@@ -20,6 +20,12 @@ const {
   runProcess: vi.fn()
 }))
 
+const policy = vi.hoisted(() => ({
+  getActivePolicyRefreshState: vi.fn(),
+  getActiveTeamCapabilities: vi.fn(),
+  isActiveManagedAuthBlocked: vi.fn()
+}))
+vi.mock('../orca-profiles/cloud-auth/active-team-capabilities', () => policy)
 vi.mock('@orca/process-host', () => ({ runProcess }))
 vi.mock('./agent-cli-own-install', () => ({ findOwnAgentCli }))
 vi.mock('../agent-launch/preflight/agent-cli-version-probe', () => ({ readAgentCliVersion }))
@@ -69,6 +75,27 @@ beforeEach(() => {
   readSplitModelsNeedingCliUpdate.mockResolvedValue({ reachable: [], channelLagged: [] })
   refreshModelRequirementsOnDemand.mockResolvedValue({ list: { models: [] }, changed: false })
 })
+
+it.each(['disabled', 'managed', 'member', 'governed'])(
+  'skips quiet discovery under %s policy',
+  async (lock) => {
+    policy.getActivePolicyRefreshState.mockReturnValue(
+      lock === 'member' || lock === 'governed' ? lock : undefined
+    )
+    policy.isActiveManagedAuthBlocked.mockReturnValue(lock === 'managed')
+    if (lock === 'disabled') {
+      policy.getActiveTeamCapabilities.mockReturnValue({ teamPolicy: { disableUpdates: true } })
+    }
+    expect(await checkAgentCliUpdates({}, ['codex'], { refreshModelList: true })).toEqual({
+      updates: [],
+      current: []
+    })
+    expect(findOwnAgentCli).not.toHaveBeenCalled()
+    expect(readAgentCliVersion).not.toHaveBeenCalled()
+    expect(latestAgentCliRelease).not.toHaveBeenCalled()
+    expect(refreshModelRequirementsOnDemand).not.toHaveBeenCalled()
+  }
+)
 
 describe('runAgentCliUpdate', () => {
   it('keeps npm Claude current while the native release leads npm latest', async () => {

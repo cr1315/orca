@@ -3,16 +3,10 @@ import { supportsAgentCliAutoUpdate } from '../runtime/host-runtime-capabilities
 import type { AutoRunRequest } from '../../shared/rpc-contract/host-management/agent-cli-update-params'
 import type { RuntimeStore } from '../runtime/construction/runtime-store-contract'
 import {
-  needsAgentCliUpdateChoice,
   resolveAgentCliUpdateMode,
   type AgentCliAutoUpdateState
 } from '../../shared/updater/agent-cli-update-mode'
-import {
-  getActivePolicyRefreshState,
-  getActiveTeamCapabilities,
-  isActiveManagedAuthBlocked
-} from '../orca-profiles/cloud-auth/active-team-capabilities'
-import { managesUpdates } from '../updater/releases/updater-release-policy'
+import { canPromptForAgentCliUpdates, policyAllowsUpdates } from './agent-cli-update-policy'
 import { hostShellEnvironment } from '../runtime/agent-session/environment/structured-agent-shell-environment'
 import {
   CLAUDE_MANAGED_RUNTIME,
@@ -36,14 +30,6 @@ import { runAgentCliUpdate } from './agent-cli-update-service'
 
 function allowed(): boolean {
   return supportsAgentCliAutoUpdate() && policyAllowsUpdates()
-}
-
-function policyAllowsUpdates(): boolean {
-  return (
-    getActivePolicyRefreshState() !== 'member' &&
-    !isActiveManagedAuthBlocked() &&
-    !managesUpdates(getActiveTeamCapabilities()?.teamPolicy)
-  )
 }
 
 function cachedTarget() {
@@ -83,13 +69,13 @@ export function createAgentCliAutoUpdate(
 
   async function claimPrompt() {
     let claimed = false
-    if (needsAgentCliUpdateChoice(store.getSettings()) && policyAllowsUpdates()) {
+    if (canPromptForAgentCliUpdates(store.getSettings())) {
       await store.updateSettingsAndFlush?.(
         { agentCliAutoUpdatePromptSeen: true },
         {
           notifyListeners: true,
           shouldUpdate: (current) => {
-            claimed = needsAgentCliUpdateChoice(current) && policyAllowsUpdates()
+            claimed = canPromptForAgentCliUpdates(current)
             return claimed
           }
         }

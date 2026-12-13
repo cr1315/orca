@@ -2,7 +2,7 @@
 
 import { installedVersion, forgetInstalledVersion } from './agent-cli-installed-version'
 import { homedir } from 'node:os'
-import { shouldCheckAgentCliUpdates } from '../../shared/updater/agent-cli-update-mode'
+import { shouldCheckAgentCliUpdates } from './agent-cli-update-policy'
 import {
   isAgentCliUpdateAgent,
   LEGACY_AGENT_CLI_UPDATE_AGENTS,
