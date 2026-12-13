@@ -7,11 +7,9 @@ import {
   AGENT_CLI_UPDATE_AGENTS,
   AGENT_CLI_UPDATE_RUNTIME_CAPABILITY,
   type AgentCliUpdateAgent,
-  type AgentCliUpdateCheckResult,
   type AgentCliUpdateRunResult
 } from '../../../../../shared/agent-launch/installation/agent-cli-update'
 import {
-  AGENT_CLI_UPDATE_CHECK_TIMEOUT_MS,
   AGENT_CLI_UPDATE_RUN_TIMEOUT_MS,
   AGENT_CLI_UPDATES_AT_ONCE,
   agentCliUpdateRunAfter,
@@ -25,6 +23,8 @@ import { PrioritySemaphore } from '../../../../../shared/concurrency/priority-se
 import { callRuntimeRpc } from '@/runtime/rpc/calls/runtime-rpc-call'
 import { subscribeRuntimeRpc } from '@/runtime/rpc/subscriptions/runtime-rpc-subscribe'
 import {
+  requestAgentCliUpdates,
+  createAgentCliUpdatePrompt,
   agentCliUpdateHostKey,
   agentCliCheckScopeKey,
   applyAgentCliCheckAnswer,
@@ -58,6 +58,9 @@ let followsLocal = false
 const rechecking = new Set<string>()
 
 export type AgentCliUpdatesSlice = {
+  agentCliUpdatePromptPending: boolean
+  checkAgentCliUpdatePrompt: () => Promise<void>
+  dismissAgentCliUpdatePrompt: () => void
   agentCliUpdates: ReadonlyMap<string, AgentCliUpdateHost>
   /** Asks the host which of the user's own CLIs are behind; the host caches its answer. */
   checkAgentCliUpdates: (target: RuntimeClientTarget, onFresh?: () => void) => Promise<void>
@@ -204,12 +207,7 @@ export const createAgentCliUpdatesSlice: StateCreator<AppState, [], [], AgentCli
       const requestedAgents = scopedAgents ?? AGENT_CLI_UPDATE_AGENTS
       // A host forgotten meanwhile (removed or re-paired) must not get this answer or its failure.
       const current = (): boolean => checks.get(key)?.get(scope) === check
-      check = callRuntimeRpc<AgentCliUpdateCheckResult>(
-        target,
-        'agentCliUpdate.check',
-        { agents: requestedAgents, ...(refreshModelList ? { refreshModelList: true } : {}) },
-        { timeoutMs: AGENT_CLI_UPDATE_CHECK_TIMEOUT_MS }
-      )
+      check = requestAgentCliUpdates(target, requestedAgents, refreshModelList)
         .then(({ updates, current: atLatest, channelLags }) => {
           if (!current()) {
             return
@@ -252,6 +250,7 @@ export const createAgentCliUpdatesSlice: StateCreator<AppState, [], [], AgentCli
   }
 
   return {
+    ...createAgentCliUpdatePrompt(set, get),
     agentCliUpdates: new Map(),
 
     checkAgentCliUpdates: (target, onFresh) =>

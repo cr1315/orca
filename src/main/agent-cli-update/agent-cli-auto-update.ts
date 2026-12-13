@@ -3,6 +3,7 @@ import { supportsAgentCliAutoUpdate } from '../runtime/host-runtime-capabilities
 import type { AutoRunRequest } from '../../shared/rpc-contract/host-management/agent-cli-update-params'
 import type { RuntimeStore } from '../runtime/construction/runtime-store-contract'
 import {
+  needsAgentCliUpdateChoice,
   resolveAgentCliUpdateMode,
   type AgentCliAutoUpdateState
 } from '../../shared/updater/agent-cli-update-mode'
@@ -34,8 +35,11 @@ import {
 import { runAgentCliUpdate } from './agent-cli-update-service'
 
 function allowed(): boolean {
+  return supportsAgentCliAutoUpdate() && policyAllowsUpdates()
+}
+
+function policyAllowsUpdates(): boolean {
   return (
-    supportsAgentCliAutoUpdate() &&
     getActivePolicyRefreshState() !== 'member' &&
     !isActiveManagedAuthBlocked() &&
     !managesUpdates(getActiveTeamCapabilities()?.teamPolicy)
@@ -56,10 +60,6 @@ export function createAgentCliAutoUpdate(
   let localController: AbortController | undefined
   let recovery: Promise<void> | undefined
   const automatic = () => resolveAgentCliUpdateMode(store.getSettings()) === 'auto' && allowed()
-  const implicit = (settings: ReturnType<RuntimeStore['getSettings']>) =>
-    resolveAgentCliUpdateMode(settings) === 'remind' &&
-    settings.agentCliUpdateMode === undefined &&
-    !settings.agentCliAutoUpdatePromptSeen
 
   async function offer(remote = false) {
     const targetVersion = cachedTarget()
@@ -83,18 +83,13 @@ export function createAgentCliAutoUpdate(
 
   async function claimPrompt() {
     let claimed = false
-    const offerNow = implicit(store.getSettings()) && allowed() ? await offer() : undefined
-    if (offerNow) {
+    if (needsAgentCliUpdateChoice(store.getSettings()) && policyAllowsUpdates()) {
       await store.updateSettingsAndFlush?.(
         { agentCliAutoUpdatePromptSeen: true },
         {
           notifyListeners: true,
           shouldUpdate: (current) => {
-            claimed =
-              current === offerNow.candidate.settings &&
-              implicit(current) &&
-              allowed() &&
-              cachedTarget() === offerNow.targetVersion
+            claimed = needsAgentCliUpdateChoice(current) && policyAllowsUpdates()
             return claimed
           }
         }
