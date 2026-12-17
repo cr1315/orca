@@ -1,0 +1,53 @@
+name: Fork orcad template
+description: Place the orcad template in out/orcad-template, from this run's qualification or from the fork Release that already holds it (cr1315/orca#2).
+
+inputs:
+  cached:
+    description: "'true' when the template comes from the fork Release named by tag"
+    required: true
+  tag:
+    description: Fork Release tag holding orcad-template.tgz and its .sha256
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Download this run's qualified template
+      if: inputs.cached != 'true'
+      uses: actions/download-artifact@v8
+      with:
+        name: orcad-template
+        path: out/orcad-template
+
+    - name: Restore the template from the fork Release
+      if: inputs.cached == 'true'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        TAG: ${{ inputs.tag }}
+      run: |
+        set -euo pipefail
+        dir="$RUNNER_TEMP/orcad-template-release"
+        rm -rf "$dir" out/orcad-template
+        gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern 'orcad-template.tgz*' --dir "$dir"
+        node -e "
+          const { createHash } = require('node:crypto'); const fs = require('node:fs'); const dir = process.argv[1]
+          const want = fs.readFileSync(dir + '/orcad-template.tgz.sha256', 'utf8').trim().split(/\s+/)[0]
+          const got = createHash('sha256').update(fs.readFileSync(dir + '/orcad-template.tgz')).digest('hex')
+          if (got !== want) { console.error('orcad-template.tgz sha256 ' + got + ' != ' + want); process.exit(1) }
+        " "$dir"
+        mkdir -p out
+        tar -xzf "$dir/orcad-template.tgz" -C out
+
+    # Same gate upstream applies to a restored template cache (qualified-orcad-template.yml).
+    - name: Validate the restored template
+      if: inputs.cached == 'true'
+      shell: bash
+      run: |
+        node -e "
+          const fs = require('node:fs')
+          require('./config/dark-build-switches.cjs').assertNotDarkBuild(['out/orcad-template'])
+          const m = JSON.parse(fs.readFileSync('out/orcad-template/orcad-template.json', 'utf8'))
+          if (m.runtime === 'standalone-bun') { console.error('Expected a pinned-Node template'); process.exit(1) }
+          require('./config/scripts/orcad-distribution/template/verify-packaged-orcad-template.cjs').verifyPackagedOrcadTemplate('out')
+        "

@@ -3,6 +3,7 @@ name: Fork Unsigned Build
 # Personal fork only: unsigned macOS arm64 and Windows x64 builds with the qualified orcad template, kept as run artifacts. See cr1315/orca#2.
 # Dispatch-only: under a push event, node-server-tests.yml scopes the template lanes to the push diff and skips them.
 # fork-build-dispatch.yml turns pushes to cr/release into dispatches; fork-build-runner-retry.yml matches this name.
+# The template is qualified once per source tree and kept in a fork Release (orcad-template-v1-node-<hash>) for reuse.
 
 on:
   workflow_dispatch:
@@ -45,11 +46,83 @@ jobs:
             console.log('commit=' + commit)
           " >> "$GITHUB_OUTPUT"
 
+  # The template depends on the source tree, not on personal commits; key it by every tracked file outside fork-only paths.
+  orcad-template-source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.key.outputs.tag }}
+      cached: ${{ steps.lookup.outputs.cached }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - id: key
+        shell: bash
+        run: |
+          set -euo pipefail
+          hash="$(git ls-tree -r --full-tree HEAD |
+            grep -vE $'\t(\\.claude/|\\.github/workflows/fork-|\\.github/actions/fork-)' |
+            sha256sum | cut -c1-16)"
+          echo "tag=orcad-template-v1-node-$hash" >> "$GITHUB_OUTPUT"
+      - id: lookup
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.key.outputs.tag }}
+        run: |
+          set -euo pipefail
+          assets="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' 2>/dev/null || true)"
+          if grep -qx orcad-template.tgz <<<"$assets" && grep -qx orcad-template.tgz.sha256 <<<"$assets"; then
+            echo "::notice::Reusing the orcad template from release $TAG"
+            echo "cached=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::No release $TAG yet; qualifying a fresh orcad template"
+            echo "cached=false" >> "$GITHUB_OUTPUT"
+          fi
+
   orcad-template:
+    needs: orcad-template-source
+    if: needs.orcad-template-source.outputs.cached != 'true'
     uses: ./.github/workflows/qualified-orcad-template.yml
     with:
       ref: ${{ github.sha }}
       reuse_windows_prebuild_cache: true
+
+  # Keep qualified templates in a Release: Actions caches and artifacts expire, Releases do not.
+  publish-orcad-template:
+    needs: [orcad-template-source, orcad-template]
+    if: needs.orcad-template.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: orcad-template
+          path: out/orcad-template
+      - name: Publish the template release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.orcad-template-source.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::notice::Release $TAG already exists; leaving it untouched"
+            exit 0
+          fi
+          tar -C out -czf orcad-template.tgz orcad-template
+          sha256sum orcad-template.tgz > orcad-template.tgz.sha256
+          gh release create "$TAG" orcad-template.tgz orcad-template.tgz.sha256 \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "$TAG" \
+            --notes "Qualified orcad template built at $GITHUB_SHA (run $GITHUB_RUN_ID). Reused by fork-build for every commit whose tracked files outside fork-only paths match." \
+            --prerelease \
+            --latest=false
 
   release-javascript:
     uses: ./.github/workflows/release-javascript.yml
@@ -58,7 +131,12 @@ jobs:
       dev_build: true
 
   build-mac:
-    needs: [identity, orcad-template, release-javascript]
+    needs: [identity, orcad-template-source, orcad-template, release-javascript]
+    # orcad-template is skipped, not failed, when the fork Release already holds this source's template.
+    if: >-
+      !cancelled() && needs.identity.result == 'success' && needs.release-javascript.result == 'success' &&
+      (needs.orcad-template.result == 'success' ||
+      (needs.orcad-template.result == 'skipped' && needs.orcad-template-source.outputs.cached == 'true'))
     runs-on: macos-15
     timeout-minutes: 120
     env:
@@ -154,11 +232,11 @@ jobs:
           ORCA_DIAGNOSTICS_TOKEN_URL: https://orca.dev/diagnostics/token
 
       # After the app build so nothing that cleans out/ can drop it.
-      - name: Download the orcad deployment template
-        uses: actions/download-artifact@v8
+      - name: Place the orcad deployment template
+        uses: ./.github/actions/fork-orcad-template
         with:
-          name: orcad-template
-          path: out/orcad-template
+          cached: ${{ needs.orcad-template-source.outputs.cached }}
+          tag: ${{ needs.orcad-template-source.outputs.tag }}
 
       # No ORCA_MAC_ADHOC/CSC_*/APPLE_*: hardened runtime, notarization and the release sign hook stay off.
       - name: Package (unsigned, not notarized)
@@ -187,7 +265,12 @@ jobs:
           compression-level: 0
 
   build-win:
-    needs: [identity, orcad-template, release-javascript]
+    needs: [identity, orcad-template-source, orcad-template, release-javascript]
+    # orcad-template is skipped, not failed, when the fork Release already holds this source's template.
+    if: >-
+      !cancelled() && needs.identity.result == 'success' && needs.release-javascript.result == 'success' &&
+      (needs.orcad-template.result == 'success' ||
+      (needs.orcad-template.result == 'skipped' && needs.orcad-template-source.outputs.cached == 'true'))
     runs-on: windows-2022
     timeout-minutes: 90
     env:
@@ -264,11 +347,11 @@ jobs:
           ORCA_RELEASE_JAVASCRIPT_BUILD_IDENTITY: dev
           ORCA_DIAGNOSTICS_TOKEN_URL: https://orca.dev/diagnostics/token
 
-      - name: Download the orcad deployment template
-        uses: actions/download-artifact@v8
+      - name: Place the orcad deployment template
+        uses: ./.github/actions/fork-orcad-template
         with:
-          name: orcad-template
-          path: out/orcad-template
+          cached: ${{ needs.orcad-template-source.outputs.cached }}
+          tag: ${{ needs.orcad-template-source.outputs.tag }}
 
       # No ORCA_WIN_* channel flag: that would retarget publishing to stablyai/orca-<channel>.
       - name: Package (unsigned)
