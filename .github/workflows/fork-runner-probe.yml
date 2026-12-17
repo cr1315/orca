@@ -1,0 +1,23 @@
+name: Fork macOS Runner Probe
+
+# Personal fork only: shows which macOS runner labels this fork can acquire. See cr1315/orca#2.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-26, macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 5
+    steps:
+      - name: Report the acquired runner
+        run: |
+          echo "label=${{ matrix.runner }} arch=$(uname -m) image=${ImageOS:-unknown}/${ImageVersion:-unknown} runner=$RUNNER_NAME"
+          sw_vers
