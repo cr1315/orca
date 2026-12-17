@@ -16,7 +16,7 @@ upstream の規約は上で取り込んだ `AGENTS.md`。CLAUDE.md があると 
   - 今どのタグを起点にしているかは、`git describe --tags --abbrev=0 cr/develop` で分かる。
 - `cr/<topic>`：`cr/develop` から切る作業ブランチ。そこからさらに子ブランチを切ってよい。終わったら、`git merge --no-ff` で親のブランチに merge する。
 - `cr/pr-<topic>`：PR 専用のブランチ。`origin/main` から切り、機能の commit だけを cherry-pick する。個人用の変更は入れない。
-- 自分用のリリースは `cr/develop` から作る。そのためのスクリプトはまだない。
+- `cr/release`：フォークの default branch。自分用ビルドのトリガー専用で、直接 commit しない。「今ビルドしたい commit」を指すだけ。詳しくは下の「自分用のビルド」。
 
 ## commit の分け方
 
@@ -34,6 +34,27 @@ git rebase --rebase-merges --update-refs --onto "$NEW" "$OLD" cr/develop
 git rebase --onto cr/develop 'cr/develop@{1}' cr/<まだ merge していない topic>
 git push --force-with-lease fork cr/develop cr/<topic>...
 ```
+
+## 自分用のビルド（`cr/release`）
+
+`.github/workflows/fork-build.yml` が、`cr/release` への push をきっかけに、署名なしの macOS (arm64) と Windows (x64) をビルドする。成果物は run の Artifacts に置く。経緯は https://github.com/cr1315/orca/issues/2
+
+- workflow 本体は `cr/develop` に置く（`personal:` の commit）。`cr/release` は `cr/develop` を指し直すだけ：
+
+  ```bash
+  git push --force-with-lease fork cr/develop:cr/release
+  ```
+
+- 作業ブランチの変更を試すときは、それを `cr/release` として送る。通ったら `cr/develop` に merge し、上のコマンドで `cr/release` を戻す。
+
+  ```bash
+  git push --force-with-lease fork cr/<topic>:cr/release
+  ```
+
+- 同じ commit をもう一度ビルドするときは、Actions の UI から `workflow_dispatch` で起動する。`cr/release` が default branch なので、起動の口が出る。
+- 新しいリリースタグに載せ直したあとにビルドするなら、`cr/develop` を push したあとに、上のコマンドで `cr/release` も指し直す。
+- フォークの workflow は、`fork-build.yml`、`qualified-orcad-template.yml`、`release-javascript.yml` 以外を API で disable してある。upstream から workflow が増えると、増えた分は `active` のまま入ってくるので、同じように disable し直す。
+- フォークの `main` は、どこからも使っていない。同期は不要で、同期すると `main` への push として扱われ、push で起動する workflow が動く。
 
 ## PR を出すとき
 
