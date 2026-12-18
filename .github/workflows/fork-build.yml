@@ -2,7 +2,7 @@ name: Fork Unsigned Build
 
 # Personal fork only: unsigned macOS arm64 and Windows x64 builds with the qualified orcad template, kept as run artifacts. See cr1315/orca#2.
 # Dispatch-only: under a push event, node-server-tests.yml scopes the template lanes to the push diff and skips them.
-# fork-build-dispatch.yml turns pushes to cr/release into dispatches; fork-build-runner-retry.yml matches this name.
+# fork-build-dispatch.yml turns pushes to cr/release into dispatches; .ci/fork-build-retry.sh re-runs unacquired macOS runners.
 
 on:
   workflow_dispatch:
@@ -302,18 +302,3 @@ jobs:
           if-no-files-found: error
           retention-days: 30
           compression-level: 0
-
-  # Wake the dormant retry sweeper after every run; it judges the outcome and disarms itself on success.
-  # needs.*.result cannot gate this: a cancelled job inside the reusable orcad-template left none of them failed.
-  arm-runner-retry:
-    needs: [identity, orcad-template, release-javascript, build-mac, build-win]
-    if: always()
-    runs-on: ubuntu-slim
-    timeout-minutes: 5
-    permissions:
-      actions: write
-    steps:
-      - name: Enable fork-build-runner-retry
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/fork-build-runner-retry.yml/enable"
