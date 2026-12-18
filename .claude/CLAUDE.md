@@ -60,6 +60,7 @@ git push --force-with-lease fork cr/develop cr/<topic>...
   - 普段は disable してある。`fork-build.yml` の最後の `arm-runner-retry` ジョブが、run が終わるたびにこれを enable する（成功していれば、見回りの最初の回で自分を disable する）。失敗したときだけ enable する条件は書けなかった。reusable の `orcad-template` の中のジョブが cancelled になっても、`needs.*.result` は failure にも cancelled にもならなかった。
   - enable されている間は 30 分ごと（毎時 17 分と 47 分）に起動し、`cr/release` の最新の `fork-build` の run だけを見る。実行中なら次の回まで待つ。runner が取れなかっただけの失敗なら、失敗したジョブを再実行する（上限は 10 attempt）。成功していた、上限に達した、ほかの理由で失敗していた、のどれかなら、自分を disable して止まる。
   - `workflow_run` ではなく `schedule` にしたのは、`GITHUB_TOKEN` で dispatch した run が終わっても `workflow_run` が一度も起動しなかったため（原因は確かめていない）。
+  - 2026-12-18 時点では、enable されていても schedule の run が一度も起動していない（原因は未調査）。そのあいだは、同じ判定を手元で回す `.ci/fork-build-retry.sh`（bash、`~/.netrc` の api.github.com を使う）を、使い方の欄に書いたとおり `setsid nohup` で切り離して実行する。再実行の前に `fork-build.yml` の状態を見て、止まっていれば enable し直す。
 - フォークの workflow は、`fork-build.yml`、`fork-build-dispatch.yml`、`qualified-orcad-template.yml`、`release-javascript.yml` 以外を API で disable してある（`fork-build-runner-retry.yml` は上のとおり、必要なときだけ enable される）。upstream から workflow が増えると、増えた分は `active` のまま入ってくるので、同じように disable し直す。
 - Mac への入れ替えは `.claude/scripts/install-orca-macos.zsh`（zsh、Mac 側で実行）。今の `/Applications/Orca.app` と profile を `~/OrcaBackups/<日時>/` に退避してから入れる。`--tag` / `--run` / `--dmg` / `--official` / `--rollback` を選ぶ。
 - フォークの `main` は、どこからも使っていない。同期は不要で、同期すると `main` への push として扱われ、push で起動する workflow が動く。
