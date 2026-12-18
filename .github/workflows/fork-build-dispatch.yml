@@ -14,9 +14,19 @@ jobs:
   dispatch:
     runs-on: ubuntu-slim
     timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
+      # fork-build.yml twice turned disabled_manually with no known actor; dispatch refuses a disabled workflow.
+      - name: Re-enable fork-build if something disabled it
+        run: |
+          set -euo pipefail
+          state="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/fork-build.yml" --jq .state)"
+          if [[ "$state" != active ]]; then
+            echo "::warning::fork-build.yml was $state; re-enabling it before dispatch"
+            gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/fork-build.yml/enable"
+          fi
+
       # GITHUB_TOKEN events start no workflows, except workflow_dispatch and repository_dispatch.
       - name: Dispatch fork-build on cr/release
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: gh workflow run fork-build.yml --repo "$GITHUB_REPOSITORY" --ref cr/release
