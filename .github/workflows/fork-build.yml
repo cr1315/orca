@@ -1,10 +1,10 @@
-name: Fork Unsigned Build (macOS arm64 + Windows x64)
+name: Fork Unsigned Build
 
-# Personal fork only: unsigned desktop builds with the qualified orcad template, kept as run artifacts. See cr1315/orca#2.
+# Personal fork only: unsigned macOS arm64 and Windows x64 builds with the qualified orcad template, kept as run artifacts. See cr1315/orca#2.
+# Dispatch-only: under a push event, node-server-tests.yml scopes the template lanes to the push diff and skips them.
+# fork-build-dispatch.yml turns pushes to cr/release into dispatches; fork-build-runner-retry.yml matches this name.
 
 on:
-  push:
-    branches: [cr/release]
   workflow_dispatch:
 
 permissions:
