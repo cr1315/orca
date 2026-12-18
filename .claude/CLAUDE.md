@@ -40,7 +40,7 @@ git push --force-with-lease fork cr/develop cr/<topic>...
 `.github/workflows/fork-build.yml` が、`cr/release` への push をきっかけに、署名なしの macOS (arm64) と Windows (x64) をビルドする。成果物は run の Artifacts に置く。経緯は https://github.com/cr1315/orca/issues/2
 
 - push を直接受けるのは `fork-build-dispatch.yml` で、`fork-build.yml` を `workflow_dispatch` で起動するだけ。`fork-build.yml` を push で起動すると、再利用している `node-server-tests.yml` が push の差分で lane を絞り、template の lane を全部 skip してしまうため。
-- `fork-build.yml` は、誰が止めたか分からないまま 2 回 `disabled_manually` になった（GitHub の自動停止なら `disabled_fork` / `disabled_inactivity` になる）。`fork-build-dispatch.yml` は、dispatch の前に状態を見て、止まっていれば enable し直し、run に warning を残す。
+- `fork-build.yml` は、自分では止めていないのに、何度も `disabled_manually` になる。止まるのは run が終わった直後（早いと 1 分以内）。fork の macOS ビルドが `github-staff` に止められた報告（community discussion #214796）と同じ形なので、GitHub 側の自動処理と見ている（security log では未確認）。`fork-build-dispatch.yml` は、dispatch の前に状態を見て、止まっていれば enable し直し、run に warning を残す。
 
 - workflow 本体は `cr/develop` に置く（`personal:` の commit）。`cr/release` は `cr/develop` を指し直すだけ：
 
@@ -56,12 +56,12 @@ git push --force-with-lease fork cr/develop cr/<topic>...
 
 - 同じ commit をもう一度ビルドするときは、Actions の UI から `workflow_dispatch` で起動する。`cr/release` が default branch なので、起動の口が出る。
 - 新しいリリースタグに載せ直したあとにビルドするなら、`cr/develop` を push したあとに、上のコマンドで `cr/release` も指し直す。
-- macOS arm64 の runner が取れずに失敗した（annotation が「was not acquired by Runner」）ときは、`fork-build-runner-retry.yml` が再実行する。
-  - 普段は disable してある。`fork-build.yml` の最後の `arm-runner-retry` ジョブが、run が終わるたびにこれを enable する（成功していれば、見回りの最初の回で自分を disable する）。失敗したときだけ enable する条件は書けなかった。reusable の `orcad-template` の中のジョブが cancelled になっても、`needs.*.result` は failure にも cancelled にもならなかった。
-  - enable されている間は 30 分ごと（毎時 17 分と 47 分）に起動し、`cr/release` の最新の `fork-build` の run だけを見る。実行中なら次の回まで待つ。runner が取れなかっただけの失敗なら、失敗したジョブを再実行する（上限は 10 attempt）。成功していた、上限に達した、ほかの理由で失敗していた、のどれかなら、自分を disable して止まる。
-  - `workflow_run` ではなく `schedule` にしたのは、`GITHUB_TOKEN` で dispatch した run が終わっても `workflow_run` が一度も起動しなかったため（原因は確かめていない）。
-  - 2026-12-18 時点では、enable されていても schedule の run が一度も起動していない（原因は未調査）。そのあいだは、同じ判定を手元で回す `.ci/fork-build-retry.sh`（bash、`~/.netrc` の api.github.com を使う）を、使い方の欄に書いたとおり `systemd-run --user` で user unit として実行する（`setsid nohup` で起動したものは、Orca のセッションが切れたときに、ログを残さず消えた）。再実行の前に `fork-build.yml` の状態を見て、止まっていれば enable し直す。
-- フォークの workflow は、`fork-build.yml`、`fork-build-dispatch.yml`、`qualified-orcad-template.yml`、`release-javascript.yml` 以外を API で disable してある（`fork-build-runner-retry.yml` は上のとおり、必要なときだけ enable される）。upstream から workflow が増えると、増えた分は `active` のまま入ってくるので、同じように disable し直す。
+- macOS arm64 の runner が取れずに失敗した（annotation が「was not acquired by Runner」）ときは、EC2 で `.ci/fork-build-retry.sh`（bash、`~/.netrc` の api.github.com を使う）を回して再実行する。
+  - 3 分ごとに `cr/release` の最新の `fork-build` の run だけを見る。runner が取れなかっただけの失敗なら、`fork-build.yml` が止まっていれば enable し直してから、失敗したジョブを再実行する（上限は 10 attempt）。成功した、上限に達した、ほかの理由で失敗した、のどれかで終わる。
+  - 起動は、使い方の欄に書いたとおり `systemd-run --user` で user unit にする。`setsid nohup` だと、Orca が agent のセッションを evict したときに、プロセスの木ごと消される（`orca-provider-exec` が subreaper になっている）。transient の unit なので、EC2 のリブート（SSM のパッチ）には耐えない。
+  - 回している間に `cr/release` へ push してもよい。`cancel-in-progress` で今の run が止まり、ループは新しい run を追う。
+  - GitHub 側で retry する形（`workflow_run`、そのあと `schedule` の `fork-build-runner-retry.yml`）は、どちらも一度も起動しなかったので、やめた。
+- フォークの workflow は、`fork-build.yml`、`fork-build-dispatch.yml`、`qualified-orcad-template.yml`、`release-javascript.yml` 以外を API で disable してある。upstream から workflow が増えると、増えた分は `active` のまま入ってくるので、同じように disable し直す。
 - Mac への入れ替えは `.claude/scripts/install-orca-macos.zsh`（zsh、Mac 側で実行）。今の `/Applications/Orca.app` と profile を `~/OrcaBackups/<日時>/` に退避してから入れる。`--tag` / `--run` / `--dmg` / `--official` / `--rollback` を選ぶ。
 - フォークの `main` は、どこからも使っていない。同期は不要で、同期すると `main` への push として扱われ、push で起動する workflow が動く。
 

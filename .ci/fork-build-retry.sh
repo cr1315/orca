@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Re-run the latest cr/release fork-build while its only failures are "runner not acquired".
-# Personal fork only; the local stand-in for fork-build-runner-retry.yml while its schedule never fires. See cr1315/orca#2.
+# Personal fork only; runs off GitHub because a scheduled sweeper in the fork never fired. See cr1315/orca#2.
 # bash, needs the api.github.com entry in ~/.netrc. Run it as a user unit, outside the agent's process tree
 # (a setsid nohup copy died silently when the Orca session dropped); a second start fails on the unit name:
 #   systemd-run --user --unit=fork-build-retry bash "$PWD/.ci/fork-build-retry.sh"
