@@ -1,0 +1,77 @@
+name: Fork Build Runner Retry
+
+# Personal fork only: re-run fork-build when GitHub never acquired a hosted runner (macOS arm64 capacity). See cr1315/orca#2.
+
+on:
+  workflow_run:
+    workflows: [Fork Unsigned Build]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+
+concurrency:
+  group: fork-build-runner-retry-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+env:
+  MAX_ATTEMPTS: '10'
+  RETRY_DELAY_MINUTES: '30'
+
+jobs:
+  retry:
+    if: github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      # Retry only when every failed job is an acquisition failure; real build failures must stay red.
+      - name: Classify the failed attempt
+        id: classify
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const run = context.payload.workflow_run
+            const max = Number(process.env.MAX_ATTEMPTS)
+            if (run.run_attempt >= max) {
+              core.notice(`Attempt ${run.run_attempt} reached the ${max}-attempt limit; not retrying.`)
+              return core.setOutput('retry', 'false')
+            }
+            const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt, {
+              ...context.repo, run_id: run.id, attempt_number: run.run_attempt, per_page: 100
+            })
+            const failed = jobs.filter(job =>
+              ['failure', 'cancelled', 'timed_out', 'startup_failure'].includes(job.conclusion))
+            if (failed.length === 0) return core.setOutput('retry', 'false')
+            for (const job of failed) {
+              const { data: annotations } = await github.rest.checks.listAnnotations({
+                ...context.repo, check_run_id: job.id
+              })
+              if (!annotations.some(a => a.message.includes('was not acquired by Runner'))) {
+                core.notice(`${job.name} failed for another reason; not retrying.`)
+                return core.setOutput('retry', 'false')
+              }
+            }
+            core.notice(`${failed.map(job => job.name).join(', ')} never acquired a runner; retrying attempt ${run.run_attempt}.`)
+            core.setOutput('retry', 'true')
+
+      - name: Wait for runner capacity
+        if: steps.classify.outputs.retry == 'true'
+        run: sleep $(( RETRY_DELAY_MINUTES * 60 ))
+
+      # A newer push supersedes this run; re-running the old one would cancel the new one via fork-build's concurrency group.
+      - name: Re-run the failed jobs unless superseded
+        if: steps.classify.outputs.retry == 'true'
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const run = context.payload.workflow_run
+            const { data } = await github.rest.actions.listWorkflowRuns({
+              ...context.repo, workflow_id: run.workflow_id, branch: run.head_branch, per_page: 1
+            })
+            if (data.workflow_runs[0]?.id !== run.id) {
+              core.notice(`Run ${run.id} was superseded by ${data.workflow_runs[0]?.id}; not retrying.`)
+              return
+            }
+            await github.rest.actions.reRunWorkflowFailedJobs({ ...context.repo, run_id: run.id })
+            core.notice(`Re-ran the failed jobs of run ${run.id}.`)
