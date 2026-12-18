@@ -40,6 +40,7 @@ git push --force-with-lease fork cr/develop cr/<topic>...
 `.github/workflows/fork-build.yml` が、`cr/release` への push をきっかけに、署名なしの macOS (arm64) と Windows (x64) をビルドする。成果物は run の Artifacts に置く。経緯は https://github.com/cr1315/orca/issues/2
 
 - push を直接受けるのは `fork-build-dispatch.yml` で、`fork-build.yml` を `workflow_dispatch` で起動するだけ。`fork-build.yml` を push で起動すると、再利用している `node-server-tests.yml` が push の差分で lane を絞り、template の lane を全部 skip してしまうため。
+- `fork-build.yml` は、誰が止めたか分からないまま 2 回 `disabled_manually` になった（GitHub の自動停止なら `disabled_fork` / `disabled_inactivity` になる）。`fork-build-dispatch.yml` は、dispatch の前に状態を見て、止まっていれば enable し直し、run に warning を残す。
 - `fork-build-runner-retry.yml` は `fork-build.yml` の `name:`（`Fork Unsigned Build`）で一致させている。名前を変えるときは両方直す。`workflow_run` の `workflows:` に `+` などを含む名前を書いたら起動しなかったので、記号は入れない。
 
 - workflow 本体は `cr/develop` に置く（`personal:` の commit）。`cr/release` は `cr/develop` を指し直すだけ：
