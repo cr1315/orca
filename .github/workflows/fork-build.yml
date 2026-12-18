@@ -303,10 +303,11 @@ jobs:
           retention-days: 30
           compression-level: 0
 
-  # Wake the dormant retry sweeper; it decides on its own whether the failure was runner capacity.
+  # Wake the dormant retry sweeper after every run; it judges the outcome and disarms itself on success.
+  # needs.*.result cannot gate this: a cancelled job inside the reusable orcad-template left none of them failed.
   arm-runner-retry:
     needs: [identity, orcad-template, release-javascript, build-mac, build-win]
-    if: always() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
+    if: always()
     runs-on: ubuntu-slim
     timeout-minutes: 5
     permissions:
