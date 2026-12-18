@@ -39,6 +39,9 @@ git push --force-with-lease fork cr/develop cr/<topic>...
 
 `.github/workflows/fork-build.yml` が、`cr/release` への push をきっかけに、署名なしの macOS (arm64) と Windows (x64) をビルドする。成果物は run の Artifacts に置く。経緯は https://github.com/cr1315/orca/issues/2
 
+- push を直接受けるのは `fork-build-dispatch.yml` で、`fork-build.yml` を `workflow_dispatch` で起動するだけ。`fork-build.yml` を push で起動すると、再利用している `node-server-tests.yml` が push の差分で lane を絞り、template の lane を全部 skip してしまうため。
+- `fork-build-runner-retry.yml` は `fork-build.yml` の `name:`（`Fork Unsigned Build`）で一致させている。名前を変えるときは両方直す。`workflow_run` の `workflows:` に `+` などを含む名前を書いたら起動しなかったので、記号は入れない。
+
 - workflow 本体は `cr/develop` に置く（`personal:` の commit）。`cr/release` は `cr/develop` を指し直すだけ：
 
   ```bash
@@ -54,7 +57,7 @@ git push --force-with-lease fork cr/develop cr/<topic>...
 - 同じ commit をもう一度ビルドするときは、Actions の UI から `workflow_dispatch` で起動する。`cr/release` が default branch なので、起動の口が出る。
 - 新しいリリースタグに載せ直したあとにビルドするなら、`cr/develop` を push したあとに、上のコマンドで `cr/release` も指し直す。
 - macOS arm64 の runner が取れずに失敗した（annotation が「was not acquired by Runner」）ときは、`fork-build-runner-retry.yml` が 30 分待ってから失敗したジョブだけを再実行する。上限は 10 attempt。ほかの理由の失敗や、新しい push で古くなった run は再実行しない。
-- フォークの workflow は、`fork-build.yml`、`fork-build-runner-retry.yml`、`qualified-orcad-template.yml`、`release-javascript.yml` 以外を API で disable してある。upstream から workflow が増えると、増えた分は `active` のまま入ってくるので、同じように disable し直す。
+- フォークの workflow は、`fork-build.yml`、`fork-build-dispatch.yml`、`fork-build-runner-retry.yml`、`qualified-orcad-template.yml`、`release-javascript.yml` 以外を API で disable してある。upstream から workflow が増えると、増えた分は `active` のまま入ってくるので、同じように disable し直す。
 - フォークの `main` は、どこからも使っていない。同期は不要で、同期すると `main` への push として扱われ、push で起動する workflow が動く。
 
 ## PR を出すとき
