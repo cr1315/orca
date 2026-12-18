@@ -4,7 +4,7 @@ name: Fork Build Runner Retry
 
 on:
   workflow_run:
-    workflows: ['Fork Unsigned Build (macOS arm64 + Windows x64)']
+    workflows: [Fork Unsigned Build]
     types: [completed]
 
 permissions:
