@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
 # Re-run the latest cr/release fork-build while its only failures are "runner not acquired".
 # Personal fork only; the local stand-in for fork-build-runner-retry.yml while its schedule never fires. See cr1315/orca#2.
-# bash, needs the api.github.com entry in ~/.netrc. Detach it and read the log later:
-#   setsid nohup bash .ci/fork-build-retry.sh > ~/fork-build-retry.log 2>&1 < /dev/null &
+# bash, needs the api.github.com entry in ~/.netrc. Run it as a user unit, outside the agent's process tree
+# (a setsid nohup copy died silently when the Orca session dropped); a second start fails on the unit name:
+#   systemd-run --user --unit=fork-build-retry bash "$PWD/.ci/fork-build-retry.sh"
+#   journalctl --user -u fork-build-retry
 set -uo pipefail
 A=https://api.github.com/repos/cr1315/orca
 MAX=${MAX_ATTEMPTS:-10}
 POLL=${POLL_SECONDS:-180}
 api() { curl -sS --netrc -H 'Accept: application/vnd.github+json' "$@"; }
 log() { echo "$(date -u +%FT%TZ) $*"; }
+for sig in HUP INT TERM; do trap "log 'killed by SIG$sig'; exit 1" "$sig"; done
 
 ensure_enabled() {
   local s; s=$(api "$A/actions/workflows/fork-build.yml" | python3 -c 'import json,sys;print(json.load(sys.stdin)["state"])')
@@ -40,7 +43,9 @@ print("ok:"+", ".join(j["name"] for j in jobs))'
 }
 
 while :; do
-  read -r run att status concl sha < <(latest)
+  if ! read -r run att status concl sha < <(latest); then
+    log "could not read the latest run; trying again next tick"; sleep "$POLL"; continue
+  fi
   if [[ $status != completed ]]; then
     log "run $run attempt $att ($sha) is $status"; sleep "$POLL"; continue
   fi
