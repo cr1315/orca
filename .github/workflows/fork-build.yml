@@ -302,3 +302,17 @@ jobs:
           if-no-files-found: error
           retention-days: 30
           compression-level: 0
+
+  # Wake the dormant retry sweeper; it decides on its own whether the failure was runner capacity.
+  arm-runner-retry:
+    needs: [identity, orcad-template, release-javascript, build-mac, build-win]
+    if: always() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Enable fork-build-runner-retry
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/fork-build-runner-retry.yml/enable"
