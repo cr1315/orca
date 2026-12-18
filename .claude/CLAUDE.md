@@ -58,6 +58,7 @@ git push --force-with-lease fork cr/develop cr/<topic>...
 - 新しいリリースタグに載せ直したあとにビルドするなら、`cr/develop` を push したあとに、上のコマンドで `cr/release` も指し直す。
 - macOS arm64 の runner が取れずに失敗した（annotation が「was not acquired by Runner」）ときは、`fork-build-runner-retry.yml` が 30 分待ってから失敗したジョブだけを再実行する。上限は 10 attempt。ほかの理由の失敗や、新しい push で古くなった run は再実行しない。
 - フォークの workflow は、`fork-build.yml`、`fork-build-dispatch.yml`、`fork-build-runner-retry.yml`、`qualified-orcad-template.yml`、`release-javascript.yml` 以外を API で disable してある。upstream から workflow が増えると、増えた分は `active` のまま入ってくるので、同じように disable し直す。
+- Mac への入れ替えは `.claude/scripts/install-orca-macos.zsh`（zsh、Mac 側で実行）。今の `/Applications/Orca.app` と profile を `~/OrcaBackups/<日時>/` に退避してから入れる。`--tag` / `--run` / `--dmg` / `--official` / `--rollback` を選ぶ。
 - フォークの `main` は、どこからも使っていない。同期は不要で、同期すると `main` への push として扱われ、push で起動する workflow が動く。
 
 ## PR を出すとき
