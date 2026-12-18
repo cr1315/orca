@@ -1,0 +1,22 @@
+name: Fork Build Dispatch
+
+# Personal fork only: start fork-build for each push to cr/release as a workflow_dispatch, so the reused
+# node-server-tests.yml runs every template lane instead of scoping them to the push diff. See cr1315/orca#2.
+
+on:
+  push:
+    branches: [cr/release]
+
+permissions:
+  actions: write
+
+jobs:
+  dispatch:
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    steps:
+      # GITHUB_TOKEN events start no workflows, except workflow_dispatch and repository_dispatch.
+      - name: Dispatch fork-build on cr/release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run fork-build.yml --repo "$GITHUB_REPOSITORY" --ref cr/release
