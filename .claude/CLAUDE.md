@@ -73,6 +73,7 @@ git push --force-with-lease fork cr/develop cr/<topic>...
 - `v1.4.314` に載せ直した `cr/release` を force-push した直後、リポジトリの Actions そのものが無効になっていて（UI で確認）、`fork-build-dispatch.yml` は起動しなかった。誰が無効にしたかは確かめていない（GitHub の自動処理か、force-push に反応したものか）。UI から Actions を有効に戻すと、workflow ごとの状態は元のまま残っていた。push してから数分たっても `Fork Build Dispatch` の run が出なければ、まず `GET /repos/cr1315/orca/actions/permissions` の `enabled` を見る。そのうえで `fork-build.yml` を enable し、`workflow_dispatch` で `cr/release` を起動する。
 - フォークの workflow は、`fork-build.yml`、`fork-build-dispatch.yml`、`qualified-orcad-template.yml`、`release-javascript.yml` 以外を API で disable してある。upstream から workflow が増えると、増えた分は `active` のまま入ってくるので、同じように disable し直す。
 - Mac への入れ替えは `.ci/install-orca-macos.zsh`（zsh、Mac 側で実行）。今の `/Applications/Orca.app` と profile を `~/OrcaBackups/<日時>/` に退避してから入れる。`--tag` / `--run` / `--dmg` / `--official` / `--rollback` を選ぶ。
+- Windows への入れ替えは `.ci/install-orca-windows.ps1`（PowerShell 5.1 / 7、Windows 側で `powershell -NoProfile -ExecutionPolicy Bypass -File` で実行）。x64、ユーザー単位のインストールだけ。exe を `/S` で黙って入れる。入れる前に、今のバージョンを `~\OrcaBackups\<日時>\version.txt` に、profile（`%APPDATA%\orca`）を同じ場所に退避する。`-Tag` / `-Run` / `-Exe` / `-Official` / `-Rollback` を選ぶ。`-Rollback` は、mac と違ってアプリ本体の退避を戻すのではなく、記録した公式のバージョンを stablyai/orca から入れ直す。
 - フォークの `main` は、どこからも使っていない。同期は不要で、同期すると `main` への push として扱われ、push で起動する workflow が動く。
 
 ## PR を出すとき
