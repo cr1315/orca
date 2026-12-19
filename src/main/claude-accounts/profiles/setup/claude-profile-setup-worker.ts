@@ -14,6 +14,8 @@ export type ClaudeProfileSetupJob = {
   userHome: string
   userConfigDir: string | undefined
   hooks: boolean
+  /** False leaves the account's hooks to the plugin panes attach (no refusing policy). */
+  settingsHooks?: boolean
   claudeVersion: string | undefined
 }
 

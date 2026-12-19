@@ -31,6 +31,7 @@ import {
 } from '../claude-profile-paths'
 import type { ClaudeProfileSetupReport } from '../setup/claude-profile-setup'
 import { runClaudeProfileSetupInWorker } from '../setup/claude-profile-setup-worker'
+import { isClaudeSideloadingRefused } from '../../../claude/configuration/claude-sideload-policy'
 import type { ClaudeEnvPatch } from '../../runtime-auth/environment'
 import type { ClaudeRuntimeAuthPreparation } from '../../runtime-auth/runtime-auth-types'
 import {
@@ -267,6 +268,7 @@ export class ClaudeProfileRouter {
     await this.envReady
     const hooks = isAgentStatusHooksEnabledForAgent(this.args.getSettings(), 'claude')
     const claudeVersion = hooks ? await probeRecentClaudeCliVersion(resolveClaudeCommand()) : null
+    const settingsHooks = !hooks || (await isClaudeSideloadingRefused({ configDir: profile.home }))
     try {
       const report = await (this.args.runSetup ?? runClaudeProfileSetupInWorker)({
         dataRoot: this.args.dataRoot,
@@ -274,6 +276,7 @@ export class ClaudeProfileRouter {
         userHome: this.userHome,
         userConfigDir: this.userConfigDir(),
         hooks,
+        settingsHooks,
         claudeVersion: claudeVersion ?? undefined
       })
       if (report.outcome === 'prepared') {
