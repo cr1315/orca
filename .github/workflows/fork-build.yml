@@ -19,42 +19,69 @@ env:
   ORCA_BACKGROUND_LAUNCH: '1'
 
 jobs:
+  # Every job reads package.json from its own checkout, so the build version lives in a commit: github.sha plus only the
+  # version bump, pushed under a ref this run owns. Every later job builds that commit; release-build-ref drops the ref.
   identity:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: write
     outputs:
       version: ${{ steps.id.outputs.version }}
       commit: ${{ steps.id.outputs.commit }}
+      ref: ${{ steps.id.outputs.ref }}
     steps:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 1
-          persist-credentials: false
       - uses: actions/setup-node@v6
         with:
           node-version-file: package.json
           package-manager-cache: false
-      # Same <pkg version>-local.<ms>.<sha12> identity pnpm build:mac stamps; computed once so both platforms match.
+      # <next patch>-local.<commit ms>.<sha12>: sorts after the release this source sits on (a prerelease base keeps its patch).
+      # Commit time and a fixed author make the commit, and with it the template cache key, a function of the source alone.
       - id: id
         shell: bash
+        env:
+          BUILD_REF: refs/fork-build/run-${{ github.run_id }}
         run: |
-          node --input-type=module -e "
-            const m = await import('./config/scripts/desktop-distribution/macos/build-mac-local.mjs')
-            const { version, commit } = m.getLocalBuildIdentity()
-            console.log('version=' + version)
-            console.log('commit=' + commit)
-          " >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          commit=$(git rev-parse --short=12 HEAD)
+          committed_at=$(git log -1 --format=%ct HEAD)
+          version=$(COMMIT="$commit" COMMITTED_MS="${committed_at}000" node --input-type=module <<'NODE'
+          import { readFileSync, writeFileSync } from 'node:fs'
+          const { createLocalBuildVersion } = await import('./config/scripts/desktop-distribution/macos/build-mac-local.mjs')
+          const text = readFileSync('package.json', 'utf8')
+          const base = JSON.parse(text).version
+          const release = /^(\d+)\.(\d+)\.(\d+)$/.exec(base)
+          const next = release ? `${release[1]}.${release[2]}.${Number(release[3]) + 1}` : base
+          const version = createLocalBuildVersion(next, Number(process.env.COMMITTED_MS), process.env.COMMIT)
+          const field = `"version": "${base}"`
+          if (text.split(field).length !== 2) throw new Error(`package.json must hold exactly one ${field}`)
+          writeFileSync('package.json', text.replace(field, `"version": "${version}"`))
+          console.log(version)
+          NODE
+          )
+          export GIT_AUTHOR_NAME='github-actions[bot]' GIT_AUTHOR_EMAIL='41898282+github-actions[bot]@users.noreply.github.com'
+          export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME" GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
+          export GIT_AUTHOR_DATE="@$committed_at +0000" GIT_COMMITTER_DATE="@$committed_at +0000"
+          git commit --quiet --message "fork-build: $version" -- package.json
+          git push origin "HEAD:$BUILD_REF"
+          { echo "version=$version"; echo "commit=$commit"; echo "ref=$(git rev-parse HEAD)"; } >> "$GITHUB_OUTPUT"
+          echo "::notice::$version from $commit, built as $(git rev-parse --short=12 HEAD) ($BUILD_REF)"
 
   orcad-template:
+    needs: identity
     uses: ./.github/workflows/qualified-orcad-template.yml
     with:
-      ref: ${{ github.sha }}
+      ref: ${{ needs.identity.outputs.ref }}
       reuse_windows_prebuild_cache: true
 
   release-javascript:
+    needs: identity
     uses: ./.github/workflows/release-javascript.yml
     with:
-      ref: ${{ github.sha }}
+      ref: ${{ needs.identity.outputs.ref }}
       dev_build: true
 
   build-mac:
@@ -67,6 +94,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
+          ref: ${{ needs.identity.outputs.ref }}
           fetch-depth: 1
           persist-credentials: false
 
@@ -202,6 +230,7 @@ jobs:
 
       - uses: actions/checkout@v6
         with:
+          ref: ${{ needs.identity.outputs.ref }}
           persist-credentials: false
 
       - uses: pnpm/setup@v2
@@ -302,3 +331,21 @@ jobs:
           if-no-files-found: error
           retention-days: 30
           compression-level: 0
+
+  # A failure keeps the ref so "Re-run failed jobs" can still check the commit out; that re-run ends here as well.
+  release-build-ref:
+    needs: [identity, orcad-template, release-javascript, build-mac, build-win]
+    if: always() && needs.identity.result == 'success' && !contains(needs.*.result, 'failure')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_REF: fork-build/run-${{ github.run_id }}
+        run: |
+          if ! out=$(gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/$BUILD_REF" 2>&1); then
+            grep -q 'Reference does not exist' <<<"$out" || { echo "$out"; exit 1; }
+          fi
