@@ -62,7 +62,8 @@ git push --force-with-lease fork cr/develop cr/<topic>...
   - linger は有効にしていない。リブート（SSM のパッチ）のあとは、最初のログインで user manager が起動するまで timer は動かない（Orca がつなぎ直せば動く）。SSH が切れても、orcad が session に残っているあいだは user manager は止まらない。linger を入れない理由は、Orca の terminal daemon が orcad の cgroup から user manager の側に移るため。
   - `setsid nohup` で常駐させる形は使わない。Orca が agent のセッションを evict したときに、プロセスの木ごと消される（`orca-provider-exec` が subreaper になっている）。
   - timer が動いている間に `cr/release` へ push してもよい。`cancel-in-progress` で今の run が止まり、次の回からは新しい run を見る。
-  - GitHub 側で retry する形（`workflow_run`、そのあと `schedule` の `fork-build-runner-retry.yml`）は、どちらも一度も起動しなかったので、やめた。
+  - GitHub 側で retry する形はやめた。`workflow_run` は一度も起動しなかった。`schedule` の `fork-build-runner-retry.yml` は、数時間遅れて 2 回だけ起動し、どちらも `fork-build.yml` が止められていたため「Unable to retry disabled workflow」で失敗した。
+- `v1.4.314` に載せ直した `cr/release` を force-push した直後、リポジトリの Actions そのものが無効になっていて（UI で確認）、`fork-build-dispatch.yml` は起動しなかった。誰が無効にしたかは確かめていない（GitHub の自動処理か、force-push に反応したものか）。UI から Actions を有効に戻すと、workflow ごとの状態は元のまま残っていた。push してから数分たっても `Fork Build Dispatch` の run が出なければ、まず `GET /repos/cr1315/orca/actions/permissions` の `enabled` を見る。そのうえで `fork-build.yml` を enable し、`workflow_dispatch` で `cr/release` を起動する。
 - フォークの workflow は、`fork-build.yml`、`fork-build-dispatch.yml`、`qualified-orcad-template.yml`、`release-javascript.yml` 以外を API で disable してある。upstream から workflow が増えると、増えた分は `active` のまま入ってくるので、同じように disable し直す。
 - Mac への入れ替えは `.claude/scripts/install-orca-macos.zsh`（zsh、Mac 側で実行）。今の `/Applications/Orca.app` と profile を `~/OrcaBackups/<日時>/` に退避してから入れる。`--tag` / `--run` / `--dmg` / `--official` / `--rollback` を選ぶ。
 - フォークの `main` は、どこからも使っていない。同期は不要で、同期すると `main` への push として扱われ、push で起動する workflow が動く。
