@@ -49,7 +49,20 @@ backup_current() {
   fi
   if (( backup_profile )) && [[ -d $PROFILE ]]; then
     info "Backing up the profile ($(du -sh "$PROFILE" | cut -f1)) to $dest/profile"
-    ditto "$PROFILE" "$dest/profile"
+    # The terminal daemon outlives Cmd+Q, so its live sockets stay in the profile; ditto cannot copy them and they mean nothing restored.
+    local err=$work/profile-backup.err
+    ditto "$PROFILE" "$dest/profile" 2>"$err" || { cat "$err" >&2; die "profile backup failed"; }
+    grep -v ': Operation not supported on socket$' "$err" >&2 || true
+  fi
+}
+
+attach_dmg() {
+  local dmg=$1 mnt=$2
+  # macOS 26 deprecates hdiutil attach in favor of diskutil image, which earlier releases lack.
+  if (( ${$(sw_vers -productVersion)%%.*} >= 26 )); then
+    diskutil image attach --mountOptions nobrowse --readOnly --mountPoint "$mnt" "$dmg" >/dev/null
+  else
+    hdiutil attach -nobrowse -readonly -noautoopen -mountpoint "$mnt" "$dmg" >/dev/null
   fi
 }
 
@@ -57,7 +70,7 @@ install_dmg() {
   local dmg=$1 mnt
   mnt=$(mktemp -d /tmp/orca-dmg.XXXXXX)
   info "Mounting $dmg"
-  hdiutil attach -nobrowse -readonly -noautoopen -mountpoint "$mnt" "$dmg" >/dev/null
+  attach_dmg "$dmg" "$mnt"
   [[ -d $mnt/Orca.app ]] || { hdiutil detach -quiet "$mnt"; die "no Orca.app in $dmg"; }
   backup_current
   info "Copying Orca.app into /Applications"
