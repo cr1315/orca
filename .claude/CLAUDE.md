@@ -57,9 +57,11 @@ git push --force-with-lease fork cr/develop cr/<topic>...
 - 同じ commit をもう一度ビルドするときは、Actions の UI から `workflow_dispatch` で起動する。`cr/release` が default branch なので、起動の口が出る。
 - 新しいリリースタグに載せ直したあとにビルドするなら、`cr/develop` を push したあとに、上のコマンドで `cr/release` も指し直す。
 - macOS arm64 の runner が取れずに失敗した（annotation が「was not acquired by Runner」）ときは、EC2 で `.ci/fork-build-retry.sh`（bash、`~/.netrc` の api.github.com を使う）を回して再実行する。
-  - 3 分ごとに `cr/release` の最新の `fork-build` の run だけを見る。runner が取れなかっただけの失敗なら、`fork-build.yml` が止まっていれば enable し直してから、失敗したジョブを再実行する（上限は 10 attempt）。成功した、上限に達した、ほかの理由で失敗した、のどれかで終わる。
-  - 起動は、使い方の欄に書いたとおり `systemd-run --user` で user unit にする。`setsid nohup` だと、Orca が agent のセッションを evict したときに、プロセスの木ごと消される（`orca-provider-exec` が subreaper になっている）。transient の unit なので、EC2 のリブート（SSM のパッチ）には耐えない。
-  - 回している間に `cr/release` へ push してもよい。`cancel-in-progress` で今の run が止まり、ループは新しい run を追う。
+  - 1 回の起動で、`cr/release` の最新の `fork-build` の run を 1 度だけ見て終わる。runner が取れなかっただけの失敗なら、`fork-build.yml` が止まっていれば enable し直してから、失敗したジョブを再実行する（上限は 10 attempt）。実行中、成功、ほかの理由での失敗、上限に達した、のどれかなら、何もしない。
+  - 3 分ごとに起動するのは、systemd の user timer `fork-build-retry.timer`。入れるのも直すのも `bash .ci/install-fork-build-retry-timer.sh`（何度実行してもよい。clone を動かしたら実行し直す）。各回の結果は `journalctl --user -u fork-build-retry`。
+  - linger は有効にしていない。リブート（SSM のパッチ）のあとは、最初のログインで user manager が起動するまで timer は動かない（Orca がつなぎ直せば動く）。SSH が切れても、orcad が session に残っているあいだは user manager は止まらない。linger を入れない理由は、Orca の terminal daemon が orcad の cgroup から user manager の側に移るため。
+  - `setsid nohup` で常駐させる形は使わない。Orca が agent のセッションを evict したときに、プロセスの木ごと消される（`orca-provider-exec` が subreaper になっている）。
+  - timer が動いている間に `cr/release` へ push してもよい。`cancel-in-progress` で今の run が止まり、次の回からは新しい run を見る。
   - GitHub 側で retry する形（`workflow_run`、そのあと `schedule` の `fork-build-runner-retry.yml`）は、どちらも一度も起動しなかったので、やめた。
 - フォークの workflow は、`fork-build.yml`、`fork-build-dispatch.yml`、`qualified-orcad-template.yml`、`release-javascript.yml` 以外を API で disable してある。upstream から workflow が増えると、増えた分は `active` のまま入ってくるので、同じように disable し直す。
 - Mac への入れ替えは `.claude/scripts/install-orca-macos.zsh`（zsh、Mac 側で実行）。今の `/Applications/Orca.app` と profile を `~/OrcaBackups/<日時>/` に退避してから入れる。`--tag` / `--run` / `--dmg` / `--official` / `--rollback` を選ぶ。
