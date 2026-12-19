@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { homedir } from 'node:os'
 import type { SshTarget } from '../../../shared/remote-runtime/ssh/ssh-types'
 import { expandSshConfigIncludes } from './ssh-config-include-expander'
+import { expandSshConfigIncludesAsync, pathExists } from './ssh-config-include-expander-async'
 import { resolveSshConfigHomePath } from './ssh-config-path-expansion'
 import { parseSshConfigDirective, splitOpenSshArguments } from './ssh-config-arguments'
 import { sshHostGlobRegExp } from './ssh-host-glob'
@@ -219,6 +220,21 @@ export function loadUserSshConfigWithText(): { hosts: SshConfigHost[]; text: str
   } catch {
     console.warn(`[ssh] Failed to read SSH config at ${configPath}`)
     return { hosts: [], text: '' }
+  }
+}
+
+/** Event-loop twin of loadUserSshConfig: the same read and parse, without blocking main. */
+export async function loadUserSshConfigAsync(): Promise<SshConfigHost[]> {
+  const configPath = join(homedir(), '.ssh', 'config')
+  if (!(await pathExists(configPath))) {
+    return []
+  }
+
+  try {
+    return parseSshConfig(await expandSshConfigIncludesAsync(configPath))
+  } catch {
+    console.warn(`[ssh] Failed to read SSH config at ${configPath}`)
+    return []
   }
 }
 

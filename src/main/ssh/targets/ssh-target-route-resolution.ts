@@ -10,7 +10,10 @@ import {
 import { resolveEffectiveSshEndpoint } from '../connection/ssh-connect-config'
 import { resolveEffectiveProxy } from '../system-transport/ssh-proxy-command'
 import { sshRouteKey, type SshRoute } from './ssh-target-identity'
-import { mayUserSshConfigClaimAlias } from '../config/ssh-config-alias-claim'
+import {
+  mayUserSshConfigClaimAlias,
+  mayUserSshConfigClaimAliasAsync
+} from '../config/ssh-config-alias-claim'
 import {
   appendSshTargetDestinationArgs,
   isOpenSshConfigBackedTarget
@@ -30,8 +33,10 @@ export type SshRouteResolvers = {
     options: { aliasClaimedByConfig?: false }
   ) => Promise<SshResolvedConfig | null>
   /** Whether the user's config still has a Host block for the alias; the connection asks the same. */
-  aliasClaimed?: (alias: string) => boolean
+  aliasClaimed?: (alias: string) => boolean | Promise<boolean>
 }
+
+type AliasClaimedCheck = NonNullable<SshRouteResolvers['aliasClaimed']>
 
 // System ssh runs without -F, so neither does this; -G only prints the route system ssh would take.
 async function resolveSystemSshRoute(
@@ -54,7 +59,11 @@ function resolvedRouteProxy(resolved: SshResolvedConfig): SshRoute['proxy'] | nu
 }
 
 // A target may connect through ssh2 or system ssh, which order host and proxy differently, so both must agree.
-async function resolveRouteKey(target: SshTarget, resolvers: SshRouteResolvers): Promise<string> {
+async function resolveRouteKey(
+  target: SshTarget,
+  resolvers: SshRouteResolvers,
+  aliasClaimedCheck: AliasClaimedCheck
+): Promise<string> {
   // The connection resolves the same alias; without that answer the route is unknown, not alias-equal.
   const resolved = await (resolvers.config ?? resolveWithSshG)(
     target.configHost || target.label
@@ -73,9 +82,7 @@ async function resolveRouteKey(target: SshTarget, resolvers: SshRouteResolvers):
     'ssh2'
   )
   // An unclaimed alias makes system ssh restore the saved endpoint, as the connection does.
-  const aliasClaimed = target.configHost
-    ? (resolvers.aliasClaimed ?? mayUserSshConfigClaimAlias)(target.configHost)
-    : true
+  const aliasClaimed = target.configHost ? await aliasClaimedCheck(target.configHost) : true
   // A claimed config-backed target's system command is just the alias, which `resolved` already answers.
   // Reuse only when `ssh -G` read the config system ssh will: a divergent HOME adds -F.
   const sameConfigAsSystemSsh = !(
@@ -110,12 +117,38 @@ export async function resolveSshRouteKeys(
   targets: readonly SshTarget[],
   resolvers: SshRouteResolvers = {}
 ): Promise<string[]> {
+  return resolveRouteKeysWith(
+    targets,
+    resolvers,
+    resolvers.aliasClaimed ?? mayUserSshConfigClaimAlias
+  )
+}
+
+/** resolveSshRouteKeys for event-loop callers: the config is read without blocking main. */
+export async function resolveSshRouteKeysAsync(
+  targets: readonly SshTarget[],
+  resolvers: SshRouteResolvers = {}
+): Promise<string[]> {
+  return resolveRouteKeysWith(
+    targets,
+    resolvers,
+    resolvers.aliasClaimed ?? mayUserSshConfigClaimAliasAsync
+  )
+}
+
+async function resolveRouteKeysWith(
+  targets: readonly SshTarget[],
+  resolvers: SshRouteResolvers,
+  aliasClaimedCheck: AliasClaimedCheck
+): Promise<string[]> {
   const keys: string[] = []
   let next = 0
   const worker = async (): Promise<void> => {
     while (next < targets.length) {
       const index = next++
-      keys[index] = await resolveRouteKey(targets[index]!, resolvers).catch(() => '')
+      keys[index] = await resolveRouteKey(targets[index]!, resolvers, aliasClaimedCheck).catch(
+        () => ''
+      )
     }
   }
   await Promise.all(Array.from({ length: Math.min(RESOLVE_CONCURRENCY, targets.length) }, worker))
