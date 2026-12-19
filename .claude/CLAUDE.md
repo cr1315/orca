@@ -72,7 +72,7 @@ git push --force-with-lease fork cr/develop cr/<topic>...
   - GitHub 側で retry する形はやめた。`workflow_run` は一度も起動しなかった。`schedule` の `fork-build-runner-retry.yml` は、数時間遅れて 2 回だけ起動し、どちらも `fork-build.yml` が止められていたため「Unable to retry disabled workflow」で失敗した。
 - `v1.4.314` に載せ直した `cr/release` を force-push した直後、リポジトリの Actions そのものが無効になっていて（UI で確認）、`fork-build-dispatch.yml` は起動しなかった。誰が無効にしたかは確かめていない（GitHub の自動処理か、force-push に反応したものか）。UI から Actions を有効に戻すと、workflow ごとの状態は元のまま残っていた。push してから数分たっても `Fork Build Dispatch` の run が出なければ、まず `GET /repos/cr1315/orca/actions/permissions` の `enabled` を見る。そのうえで `fork-build.yml` を enable し、`workflow_dispatch` で `cr/release` を起動する。
 - フォークの workflow は、`fork-build.yml`、`fork-build-dispatch.yml`、`qualified-orcad-template.yml`、`release-javascript.yml` 以外を API で disable してある。upstream から workflow が増えると、増えた分は `active` のまま入ってくるので、同じように disable し直す。
-- Mac への入れ替えは `.claude/scripts/install-orca-macos.zsh`（zsh、Mac 側で実行）。今の `/Applications/Orca.app` と profile を `~/OrcaBackups/<日時>/` に退避してから入れる。`--tag` / `--run` / `--dmg` / `--official` / `--rollback` を選ぶ。
+- Mac への入れ替えは `.ci/install-orca-macos.zsh`（zsh、Mac 側で実行）。今の `/Applications/Orca.app` と profile を `~/OrcaBackups/<日時>/` に退避してから入れる。`--tag` / `--run` / `--dmg` / `--official` / `--rollback` を選ぶ。
 - フォークの `main` は、どこからも使っていない。同期は不要で、同期すると `main` への push として扱われ、push で起動する workflow が動く。
 
 ## PR を出すとき
@@ -95,5 +95,5 @@ git push -u fork cr/pr-<topic>           # PR は cr1315:cr/pr-<topic> → stabl
 
 - 履歴は、起点のタグが main から分岐した点より先しかない。境界の commit は `.git/shallow` に記録されている。`git log` や `git blame` はそこで止まる。
 - `--tags`、`--prune-tags`、`--unshallow`、`--depth`、古いタグや古いブランチを名指しした fetch は使わない。全履歴（約 2GB）を取りに行く。
-- 万一膨らんだら、`bash .claude/scripts/slim-orca-tags.sh` で戻せる。
-- clone し直すときは `bash .claude/scripts/clone-orca-from-latest-tag.sh <dir>` を実行する（対象のディレクトリが既にあると何もせず止まる）。
+- 万一膨らんだら、`bash .ci/slim-orca-tags.sh` で戻せる。
+- clone し直すときは `bash .ci/clone-orca-from-latest-tag.sh <dir>` を実行する（対象のディレクトリが既にあると何もせず止まる）。
