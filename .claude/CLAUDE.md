@@ -9,12 +9,16 @@ upstream の規約は上で取り込んだ `AGENTS.md`。CLAUDE.md があると 
 - `origin` = stablyai/orca（upstream）。fetch するのは `main` だけで、タグは自動では取らない。
 - `fork` = cr1315/orca。fetch するのは `cr/*` だけ。push の既定の送り先（`remote.pushDefault`）。
 
-## 返事の中で issue・PR を指すとき
+## Issue and PR references
 
-- Orca のチャットは、返事の中の裸の `#数字` を `origin` のリポジトリの番号としてリンクする。この clone では `origin` が upstream なので、fork の issue のつもりで `#3` と書くと、stablyai/orca の 3 番に飛ぶ。
-- fork の issue・PR は、必ず Markdown のリンクで書く：`[cr1315/orca#3](https://github.com/cr1315/orca/issues/3)`。
-- upstream の issue・PR も、`[stablyai/orca#15496](https://github.com/stablyai/orca/issues/15496)` のようにリポジトリ名を付けたリンクで書く。返事の中では、裸の `#数字` を使わない。
-- GitHub に投稿する本文（issue・PR・コメント）の中の `#数字` は、投稿先のリポジトリの番号になる。投稿先と同じリポジトリならそのままでよい。別のリポジトリを指すときは `owner/repo#数字` と書く。
+**In replies:** write every issue or PR as a Markdown link with the repo name, fork and upstream alike.
+
+- `[cr1315/orca#3](https://github.com/cr1315/orca/issues/3)`
+- `[stablyai/orca#15496](https://github.com/stablyai/orca/issues/15496)`
+
+Never leave `#\d+` outside a link, not even as "fork の #1". Orca's chat links every bare `#N` to `origin` (stablyai/orca).
+
+**In text posted to GitHub** (issues, PRs, comments, commit messages): bare `#N` means the repo it lands in. Write `owner/repo#N` for any other repo.
 
 ## ブランチ
 
