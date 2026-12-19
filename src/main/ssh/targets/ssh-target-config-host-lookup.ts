@@ -1,14 +1,14 @@
 import type { SshRouteField, SshTarget } from '../../../shared/remote-runtime/ssh/ssh-types'
 import { normalizeSshConfigAlias } from '../../../shared/remote-runtime/ssh/ssh-config-alias'
-import { mayUserSshConfigClaimAlias } from '../config/ssh-config-alias-claim'
+import { mayUserSshConfigClaimAliasAsync } from '../config/ssh-config-alias-claim'
 import {
-  loadUserSshConfig,
+  loadUserSshConfigAsync,
   sshConfigHostsToTargets,
   type SshConfigHost
 } from '../config/ssh-config-parser'
 import { isOpenSshConfigBackedTarget } from '../system-transport/system-ssh-args'
 import { sshRouteKeyDifferences } from './ssh-target-identity'
-import { resolveSshRouteKeys, type SshRouteResolvers } from './ssh-target-route-resolution'
+import { resolveSshRouteKeysAsync, type SshRouteResolvers } from './ssh-target-route-resolution'
 
 export type SshConfigHostLookup =
   | { ok: true; configHost: string }
@@ -17,7 +17,7 @@ export type SshConfigHostLookup =
   | { ok: false; cause: 'ambiguous'; configHosts: string[] }
 
 export type SshConfigHostLookupDeps = {
-  loadConfigHosts?: () => SshConfigHost[]
+  loadConfigHosts?: () => SshConfigHost[] | Promise<SshConfigHost[]>
   resolvers?: SshRouteResolvers
 }
 
@@ -32,7 +32,8 @@ export async function findSshConfigHostForTarget(
   const resolvers = deps.resolvers ?? {}
   const configHost = target.configHost?.trim() ?? ''
   const claimed =
-    configHost !== '' && (resolvers.aliasClaimed ?? mayUserSshConfigClaimAlias)(configHost)
+    configHost !== '' &&
+    (await (resolvers.aliasClaimed ?? mayUserSshConfigClaimAliasAsync)(configHost))
   // A config-backed target's route is its Host entry, so the entry still existing is the whole check.
   if (claimed && isOpenSshConfigBackedTarget(target)) {
     return { ok: true, configHost }
@@ -41,7 +42,10 @@ export async function findSshConfigHostForTarget(
   const targetKey = await resolveTargetRouteKey(target, resolvers)
   let differences: SshRouteField[] | null = null
   if (claimed) {
-    const [entryKey = ''] = await resolveSshRouteKeys([configEntryTarget(configHost)], resolvers)
+    const [entryKey = ''] = await resolveSshRouteKeysAsync(
+      [configEntryTarget(configHost)],
+      resolvers
+    )
     if (targetKey && entryKey === targetKey) {
       return { ok: true, configHost }
     }
@@ -51,12 +55,12 @@ export async function findSshConfigHostForTarget(
   if (targetKey) {
     const ownAlias = normalizeSshConfigAlias(configHost)
     const candidates = sshConfigHostsToTargets(
-      (deps.loadConfigHosts ?? loadUserSshConfig)(),
+      await (deps.loadConfigHosts ?? loadUserSshConfigAsync)(),
       new Set()
     )
       .filter((candidate) => normalizeSshConfigAlias(candidate.configHost) !== ownAlias)
       .map((candidate) => ({ ...candidate, source: 'ssh-config' as const }))
-    const keys = await resolveSshRouteKeys(candidates, resolvers)
+    const keys = await resolveSshRouteKeysAsync(candidates, resolvers)
     const matches = candidates
       .filter((_, index) => keys[index] === targetKey)
       .map((candidate) => candidate.configHost ?? candidate.label)
@@ -78,7 +82,7 @@ async function resolveTargetRouteKey(
   target: SshTarget,
   resolvers: SshRouteResolvers
 ): Promise<string> {
-  const [own = ''] = await resolveSshRouteKeys([target], resolvers)
+  const [own = ''] = await resolveSshRouteKeysAsync([target], resolvers)
   if (own || !target.host.trim()) {
     return own
   }
@@ -88,7 +92,7 @@ async function resolveTargetRouteKey(
     configHost: target.host,
     label: target.host
   }
-  const [saved = ''] = await resolveSshRouteKeys([savedEndpoint], resolvers)
+  const [saved = ''] = await resolveSshRouteKeysAsync([savedEndpoint], resolvers)
   return saved
 }
 
