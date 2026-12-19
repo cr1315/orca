@@ -2,12 +2,19 @@
 
 # この clone の運用（cr1315 の個人作業用）
 
-upstream の規約は上で取り込んだ `AGENTS.md`。CLAUDE.md があると AGENTS.md は自動で読まれないので、この取り込みは消さない。ここに書くのは、この clone 固有のブランチ運用だけ。経緯は https://github.com/cr1315/orca/issues/5
+upstream の規約は上で取り込んだ `AGENTS.md`。CLAUDE.md があると AGENTS.md は自動で読まれないので、この取り込みは消さない。ここに書くのは、この clone 固有のブランチ運用と、remote の名前から来る注意だけ。経緯は https://github.com/cr1315/orca/issues/5
 
 ## remote
 
 - `origin` = stablyai/orca（upstream）。fetch するのは `main` だけで、タグは自動では取らない。
 - `fork` = cr1315/orca。fetch するのは `cr/*` だけ。push の既定の送り先（`remote.pushDefault`）。
+
+## 返事の中で issue・PR を指すとき
+
+- Orca のチャットは、返事の中の裸の `#数字` を `origin` のリポジトリの番号としてリンクする。この clone では `origin` が upstream なので、fork の issue のつもりで `#3` と書くと、stablyai/orca の 3 番に飛ぶ。
+- fork の issue・PR は、必ず Markdown のリンクで書く：`[cr1315/orca#3](https://github.com/cr1315/orca/issues/3)`。
+- upstream の issue・PR も、`[stablyai/orca#15496](https://github.com/stablyai/orca/issues/15496)` のようにリポジトリ名を付けたリンクで書く。返事の中では、裸の `#数字` を使わない。
+- GitHub に投稿する本文（issue・PR・コメント）の中の `#数字` は、投稿先のリポジトリの番号になる。投稿先と同じリポジトリならそのままでよい。別のリポジトリを指すときは `owner/repo#数字` と書く。
 
 ## ブランチ
 
