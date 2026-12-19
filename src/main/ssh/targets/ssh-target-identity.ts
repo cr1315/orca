@@ -1,4 +1,4 @@
-import type { SshTarget } from '../../../shared/remote-runtime/ssh/ssh-types'
+import type { SshRouteField, SshTarget } from '../../../shared/remote-runtime/ssh/ssh-types'
 
 /** Random target ids change on re-add; workspace re-adoption and retirement namespaces must share endpoint identity rules. */
 export type SshIdentityFields = Pick<SshTarget, 'configHost' | 'host' | 'port' | 'username'>
@@ -83,5 +83,18 @@ export function sshRouteKey(route: SshRoute, expander: SshRouteTokenExpander = '
     }
     proxy = `${route.proxy.kind}:${expanded}`
   }
-  return [host, route.port, route.username.trim(), proxy].join('\u0000')
+  return [host, route.port, route.username.trim(), proxy].join(ROUTE_KEY_SEPARATOR)
+}
+
+const ROUTE_KEY_SEPARATOR = '\u0000'
+const ROUTE_KEY_PARTS: readonly SshRouteField[] = ['hostname', 'port', 'user', 'proxy']
+
+/** Which parts two known route keys disagree on; empty when either key is unknown. */
+export function sshRouteKeyDifferences(a: string, b: string): SshRouteField[] {
+  if (!a || !b) {
+    return []
+  }
+  const left = a.split(ROUTE_KEY_SEPARATOR)
+  const right = b.split(ROUTE_KEY_SEPARATOR)
+  return ROUTE_KEY_PARTS.filter((_, index) => left[index] !== right[index])
 }

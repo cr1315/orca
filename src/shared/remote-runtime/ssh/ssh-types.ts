@@ -125,6 +125,9 @@ export type SshTargetSummary = Pick<SshTarget, 'id' | 'label' | 'generation'> & 
   connectionStatus?: SshConnectionStatus
 }
 
+/** The parts of where an SSH connection goes: resolved HostName, Port, User and ProxyCommand/ProxyJump. */
+export type SshRouteField = 'hostname' | 'port' | 'user' | 'proxy'
+
 /** Re-adopt orphaned repos/worktrees onto a replacement target ID; those records retain only the deleted target ID. */
 export type RemovedSshTargetTombstone = {
   oldTargetId: string
