@@ -16,9 +16,10 @@ import { claudeHookService } from './hook-service'
 import { canAttachClaudeHookPlugin, claudeHookPluginSettled } from './hooks/claude-hook-plugin'
 
 // The user's own formatting and hooks; their statusLine keeps Orca from adding its own.
+const USER_GROUPING =
+  '"model": "opus",\n\n  "statusLine": { "type": "command", "command": "bash ~/status.sh" },'
 const USER_SETTINGS = `{
-  "model": "opus",
-  "statusLine": { "type": "command", "command": "bash ~/status.sh" },
+  ${USER_GROUPING}
   "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "/usr/local/bin/notify.sh" }] }] }
 }
 `
@@ -59,6 +60,8 @@ it("runs Orca's Claude hooks from exactly one of settings.json and the pane plug
     expect(await canAttachClaudeHookPlugin(join(home, 'userData'), configDir)).toBe(!settingsHooks)
     expect(claudeHookService.getStatus({ settingsHooks }).state).toBe('installed')
     const settings = readFileSync(settingsPath, 'utf8')
+    // Orca edits only the hook events it owns; the user's blank lines and layout stay.
+    expect(settings).toContain(USER_GROUPING)
     expect(settings).toContain('/usr/local/bin/notify.sh')
     expect(settings.includes('agent-hooks')).toBe(settingsHooks)
   }
@@ -67,5 +70,15 @@ it("runs Orca's Claude hooks from exactly one of settings.json and the pane plug
   writeFileSync(settingsPath, USER_SETTINGS.replace(/,\n {2}"hooks".*\n/, '\n'))
   const untouched = readFileSync(settingsPath, 'utf8')
   claudeHookService.install({ settingsHooks: false })
+  expect(readFileSync(settingsPath, 'utf8')).toBe(untouched)
+  // Adding the hooks key must not reflow the compact line it lands after.
+  claudeHookService.install({ settingsHooks: true })
+  expect(readFileSync(settingsPath, 'utf8')).toContain(`${USER_GROUPING.slice(0, -1)},\n  "hooks"`)
+  claudeHookService.install({ settingsHooks: false })
+  expect(readFileSync(settingsPath, 'utf8')).toBe(untouched)
+  // Turning hooks off leaves no emptied hooks key behind either.
+  claudeHookService.install({ settingsHooks: true })
+  claudeHookService.remove()
+  await claudeHookPluginSettled()
   expect(readFileSync(settingsPath, 'utf8')).toBe(untouched)
 })

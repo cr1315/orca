@@ -6,8 +6,10 @@ import type { AgentHookSource } from '../../shared/agent-hook-listener/transport
 import type { SFTPWrapper } from 'ssh2'
 // oxfmt-ignore
 import type { AgentHookInstallState, AgentHookInstallStatus } from '../../shared/agent-hook-listener/configuration/agent-hook-types'
-import { readHooksJson } from '../agent-hooks/installation/configuration/hooks-json-read'
+// oxfmt-ignore
+import { readHooksJson, readHooksJsonWithRaw } from '../agent-hooks/installation/configuration/hooks-json-read'
 import { writeHooksJson } from '../agent-hooks/installation/configuration/hooks-json-write'
+import { serializeClaudeSettings } from './hooks/claude-settings-text'
 import { writeManagedScript } from '../agent-hooks/installation/scripts/managed-hook-script-write'
 // oxfmt-ignore
 import { readHooksJsonRemote, writeHooksJsonRemote } from '../agent-hooks/installation/configuration/hooks-json-remote'
@@ -45,7 +47,6 @@ import {
   getStatusLineScriptFileName,
   getStatusLineScriptPath,
   findManagedEventHookForms,
-  removeManagedHooks,
   removeManagedStatusLine,
   type ClaudeCompatibleHookSettings
 } from './hooks/hook-settings'
@@ -193,7 +194,7 @@ export class ClaudeHookService {
     }
     const configPath = getConfigPath(this.options.settings, options.configDir)
     const scriptPath = getManagedScriptPath(this.options.settings)
-    const config = readHooksJson(configPath)
+    const { raw, config } = readHooksJsonWithRaw(configPath)
     if (!config) {
       return this.unparsableSettings(configPath)
     }
@@ -233,9 +234,10 @@ export class ClaudeHookService {
     } else if (options.configDir === undefined && plan.statusLine === 'retire') {
       nextConfig = retireClaudeManagedStatusLine(nextConfig, this.options.settings)
     }
-    // Under the plugin an unchanged file stays as the user formatted it, or absent.
+    // Under the plugin a settings.json Orca has nothing to change in stays absent.
     if (options.settingsHooks !== false || JSON.stringify(nextConfig) !== JSON.stringify(config)) {
-      writeHooksJson(configPath, nextConfig)
+      const serialized = serializeClaudeSettings(raw, config, nextConfig)
+      writeHooksJson(configPath, nextConfig, { serialized })
     }
     // A plugin install reads the queued publish; callers await claudeHookPluginSettled() first.
     return this.getStatus(options)
@@ -303,11 +305,11 @@ export class ClaudeHookService {
   remove(): AgentHookInstallStatus {
     removeClaudeHookPlugin(this.options.agent)
     const configPath = getConfigPath(this.options.settings)
-    const config = readHooksJson(configPath)
+    const { raw, config } = readHooksJsonWithRaw(configPath)
     if (!config) {
       return this.unparsableSettings(configPath)
     }
-    const { config: hooksRemoved, changed: hooksChanged } = removeManagedHooks(
+    const hooksRemoved = withoutManagedHooks(
       config,
       getManagedScriptFileName(this.options.settings)
     )
@@ -315,8 +317,9 @@ export class ClaudeHookService {
       hooksRemoved,
       getStatusLineScriptFileName(this.options.settings)
     )
-    if (hooksChanged || statusLineChanged) {
-      writeHooksJson(configPath, nextConfig)
+    if (hooksRemoved !== config || statusLineChanged) {
+      const serialized = serializeClaudeSettings(raw, config, nextConfig)
+      writeHooksJson(configPath, nextConfig, { serialized })
     }
     if (this.options.agent === 'claude') {
       for (const configDir of [

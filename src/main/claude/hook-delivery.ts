@@ -7,6 +7,7 @@ import { writeHooksJsonAsync } from '../agent-hooks/installation/configuration/h
 import { isClaudeSideloadingRefused } from './configuration/claude-sideload-policy'
 import { claudeHookService } from './hook-service'
 import { claudeHookPluginSettled, withoutManagedHooks } from './hooks/claude-hook-plugin'
+import { serializeClaudeSettings } from './hooks/claude-settings-text'
 import {
   CLAUDE_HOOK_SETTINGS,
   getConfigPath,
@@ -23,7 +24,8 @@ async function removeProfileSettingsHooks(configDir: string): Promise<void> {
   }
   const next = withoutManagedHooks(config, getManagedScriptFileName(CLAUDE_HOOK_SETTINGS))
   if (next !== config) {
-    await writeHooksJsonAsync(configPath, next, { expectedRaw: raw })
+    const serialized = serializeClaudeSettings(raw, config, next)
+    await writeHooksJsonAsync(configPath, next, { serialized, expectedRaw: raw })
   }
 }
 
