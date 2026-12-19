@@ -36,9 +36,12 @@ done
 app_version() { /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$1/Contents/Info.plist" 2>/dev/null || print unknown; }
 
 # Replacing a running bundle breaks the live app; Orca must be quit (and its menu bar helper with it).
-if pgrep -f "^$APP/" >/dev/null; then
-  die "Orca is running. Quit it (Cmd+Q) and run this again."
-fi
+# Checked right before the replacement, so Orca can stay open while the download runs.
+require_orca_quit() {
+  if pgrep -f "^$APP/" >/dev/null; then
+    die "Orca is running. Quit it (Cmd+Q) and run this again."
+  fi
+}
 
 backup_current() {
   local dest="$BACKUPS/$(date +%Y%m%d-%H%M%S)"
@@ -68,6 +71,7 @@ attach_dmg() {
 
 install_dmg() {
   local dmg=$1 mnt
+  require_orca_quit
   mnt=$(mktemp -d /tmp/orca-dmg.XXXXXX)
   info "Mounting $dmg"
   attach_dmg "$dmg" "$mnt"
@@ -127,6 +131,7 @@ case $mode in
     done
     [[ -n $pick ]] || die "no backed-up official Orca.app under $BACKUPS; use --official instead"
     backup_profile=0
+    require_orca_quit
     backup_current
     info "Restoring $(app_version "$pick/Orca.app") from $pick"
     ditto "$pick/Orca.app" "$APP"
