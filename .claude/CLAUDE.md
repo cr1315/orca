@@ -69,7 +69,7 @@ git push --force-with-lease fork cr/develop cr/<topic>...
 - 新しいリリースタグに載せ直したあとにビルドするなら、`cr/develop` を push したあとに、上のコマンドで `cr/release` も指し直す。
 - macOS arm64 の runner が取れずに失敗した（annotation が「was not acquired by Runner」）ときは、EC2 で `.ci/fork-build-retry.sh`（bash、`~/.netrc` の api.github.com を使う）を回して再実行する。
   - 1 回の起動で、`cr/release` の最新の `fork-build` の run を 1 度だけ見て終わる。runner が取れなかっただけの失敗なら、`fork-build.yml` が止まっていれば enable し直してから、失敗したジョブを再実行する（上限は 10 attempt）。実行中、成功、ほかの理由での失敗、上限に達した、のどれかなら、何もしない。
-  - 3 分ごとに起動するのは、systemd の user timer `fork-build-retry.timer`。入れるのも直すのも `bash .ci/install-fork-build-retry-timer.sh`（何度実行してもよい。clone を動かしたら実行し直す）。各回の結果は `journalctl --user -u fork-build-retry`。
+  - 15 分ごとに起動するのは、systemd の user timer `fork-build-retry.timer`（2026-12-19 に 3 分から延ばした。v1.4.314 以降は runner が毎回 attempt 1 で取れているため）。入れるのも直すのも `bash .ci/install-fork-build-retry-timer.sh`（何度実行してもよい。clone を動かしたら実行し直す）。各回の結果は `journalctl --user -u fork-build-retry`。
   - linger は有効にしていない。リブート（SSM のパッチ）のあとは、最初のログインで user manager が起動するまで timer は動かない（Orca がつなぎ直せば動く）。SSH が切れても、orcad が session に残っているあいだは user manager は止まらない。linger を入れない理由は、Orca の terminal daemon が orcad の cgroup から user manager の側に移るため。
   - `setsid nohup` で常駐させる形は使わない。Orca が agent のセッションを evict したときに、プロセスの木ごと消される（`orca-provider-exec` が subreaper になっている）。
   - timer が動いている間に `cr/release` へ push してもよい。`cancel-in-progress` で今の run が止まり、次の回からは新しい run を見る。

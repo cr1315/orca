@@ -20,11 +20,11 @@ EOF
 
 cat > "$dir/fork-build-retry.timer" <<'EOF'
 [Unit]
-Description=Sweep cr1315/orca fork-build every 3 minutes
+Description=Sweep cr1315/orca fork-build every 15 minutes
 
 [Timer]
-OnCalendar=*:0/3
-AccuracySec=15s
+OnCalendar=*:0/15
+AccuracySec=1min
 
 [Install]
 WantedBy=timers.target
