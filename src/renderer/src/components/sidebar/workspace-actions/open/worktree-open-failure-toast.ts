@@ -1,6 +1,7 @@
 import { toast } from 'sonner'
 import { translate } from '@/i18n/i18n'
 import type { ShellOpenExternalEditorResult } from '../../../../../../shared/shell/opening/shell-open-types'
+import { showSshConfigHostUnresolvedToast } from './ssh-config-host-unresolved-toast'
 
 export function showOpenFailureToast(
   result: Exclude<ShellOpenExternalEditorResult, { ok: true }>,
@@ -66,6 +67,10 @@ export function showOpenFailureToast(
         )
       }
     )
+    return
+  }
+  if (result.reason === 'ssh-config-host-unresolved') {
+    showSshConfigHostUnresolvedToast(result)
     return
   }
   if (result.reason === 'remote-editor-unsupported') {

@@ -1,10 +1,14 @@
 import type { SshTarget } from '../../../shared/remote-runtime/ssh/ssh-types'
-import { isOpenSshConfigBackedTarget } from '../system-transport/system-ssh-args'
+import type { SshConfigHostUnresolvedResult } from '../../../shared/shell/opening/shell-open-types'
+import {
+  findSshConfigHostForTarget,
+  type SshConfigHostLookupDeps
+} from '../targets/ssh-target-config-host-lookup'
 
 type VsCodeSshAuthorityResult =
   | { ok: true; authority: string }
   | { ok: false; reason: 'ssh-target-invalid' }
-  | { ok: false; reason: 'ssh-alias-required'; host: string; port: number }
+  | SshConfigHostUnresolvedResult
 
 export function isValidAuthorityPart(value: string, allowEmpty = false): boolean {
   return (
@@ -16,11 +20,15 @@ export function isValidAuthorityPart(value: string, allowEmpty = false): boolean
   )
 }
 
-export function resolveVsCodeSshAuthority(target: SshTarget): VsCodeSshAuthorityResult {
-  if (isOpenSshConfigBackedTarget(target)) {
-    const configHost = target.configHost ?? ''
-    return isValidAuthorityPart(configHost)
-      ? { ok: true, authority: configHost.trim() }
+/** VS Code keys profiles and window state by authority, so prefer the ssh config Host name users open it with. */
+export async function resolveVsCodeSshAuthority(
+  target: SshTarget,
+  deps?: SshConfigHostLookupDeps
+): Promise<VsCodeSshAuthorityResult> {
+  const lookup = await findSshConfigHostForTarget(target, deps)
+  if (lookup.ok) {
+    return isValidAuthorityPart(lookup.configHost)
+      ? { ok: true, authority: lookup.configHost.trim() }
       : { ok: false, reason: 'ssh-target-invalid' }
   }
 
@@ -35,8 +43,9 @@ export function resolveVsCodeSshAuthority(target: SshTarget): VsCodeSshAuthority
   ) {
     return { ok: false, reason: 'ssh-target-invalid' }
   }
+  // The authority carries no port, so user@host would reach port 22.
   if (target.port !== 22) {
-    return { ok: false, reason: 'ssh-alias-required', host, port: target.port }
+    return { ...lookup, reason: 'ssh-config-host-unresolved', host, port: target.port, username }
   }
   return { ok: true, authority: username ? `${username}@${host}` : host }
 }

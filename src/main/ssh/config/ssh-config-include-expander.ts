@@ -1,4 +1,4 @@
-import { existsSync, globSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { existsSync, globSync, readFileSync, realpathSync, statSync, type Stats } from 'node:fs'
 import { homedir, hostname, userInfo } from 'node:os'
 import { posix, win32 } from 'node:path'
 import { compareCodePoints } from '../../../shared/sidebar-list/sorting/text-order'
@@ -6,7 +6,7 @@ import { parseSshConfigDirective, splitOpenSshArguments } from './ssh-config-arg
 
 type PathApi = typeof posix | typeof win32
 
-type IncludeExpansionContext = {
+export type IncludeExpansionContext = {
   cache: Map<string, string>
   home: string
   pathApi: PathApi
@@ -16,27 +16,26 @@ type IncludeExpansionContext = {
   username: string
 }
 
-const MAX_INCLUDE_GLOB_MATCHES = 256
+export const MAX_INCLUDE_GLOB_MATCHES = 256
 const MAX_INCLUDE_FILE_BYTES = 1024 * 1024
 const TARGET_DEPENDENT_INCLUDE_TOKENS = new Set(['h', 'n', 'p', 'r', 'j', 'k', 'C'])
 
 export function expandSshConfigIncludes(configPath: string): string {
-  const home = homedir()
-  const pathApi = getPathApi(configPath)
-  const currentUser = getCurrentUser()
-  const localHostname = hostname()
+  return expandSshConfigFile(configPath, createIncludeExpansionContext(configPath), []).join('\n')
+}
 
-  const context: IncludeExpansionContext = {
+export function createIncludeExpansionContext(configPath: string): IncludeExpansionContext {
+  const pathApi = getPathApi(configPath)
+  const localHostname = hostname()
+  return {
     cache: new Map(),
-    home,
+    home: homedir(),
     pathApi,
     rootDir: pathApi.dirname(configPath),
     shortHostname: localHostname.split('.')[0] || localHostname,
     uid: getCurrentUid(),
-    username: currentUser
+    username: getCurrentUser()
   }
-
-  return expandSshConfigFile(configPath, context, []).join('\n')
 }
 
 function expandSshConfigFile(
@@ -86,7 +85,7 @@ function expandSshConfigFile(
   return expandedLines
 }
 
-function appendExpandedLines(target: string[], lines: readonly string[]): void {
+export function appendExpandedLines(target: string[], lines: readonly string[]): void {
   // Avoid spreading user-controlled Include lines; large files can exceed JavaScript argument limits.
   for (const line of lines) {
     target.push(line)
@@ -113,34 +112,49 @@ function readCachedFile(filePath: string, context: IncludeExpansionContext): str
 }
 
 function resolveIncludePaths(pattern: string, context: IncludeExpansionContext): string[] {
-  const withEnv = expandEnvironmentVariables(pattern)
-  if (withEnv === null) {
+  const absolutePattern = resolveIncludePattern(pattern, context)
+  if (absolutePattern === null) {
     return []
   }
-
-  const withTokens = expandIncludeTokens(withEnv, context)
-  if (withTokens === null) {
-    return []
-  }
-
-  const absolutePattern = resolveIncludePatternPath(withTokens, context)
   if (hasGlobPattern(absolutePattern)) {
     try {
-      // OpenSSH glob(3) orders matches bytewise, not by locale collation.
-      const matches = globSync(absolutePattern).sort(compareCodePoints)
-      if (matches.length > MAX_INCLUDE_GLOB_MATCHES) {
-        console.warn(
-          `[ssh] Include pattern "${absolutePattern}" matched ${matches.length} files; processing first ${MAX_INCLUDE_GLOB_MATCHES}`
-        )
-        return matches.slice(0, MAX_INCLUDE_GLOB_MATCHES)
-      }
-      return matches
+      return limitIncludeGlobMatches(absolutePattern, globSync(absolutePattern))
     } catch {
       return []
     }
   }
 
   return existsSync(absolutePattern) ? [absolutePattern] : []
+}
+
+/** The absolute path or glob an Include argument names, or null when it cannot be known here. */
+export function resolveIncludePattern(
+  pattern: string,
+  context: IncludeExpansionContext
+): string | null {
+  const withEnv = expandEnvironmentVariables(pattern)
+  if (withEnv === null) {
+    return null
+  }
+
+  const withTokens = expandIncludeTokens(withEnv, context)
+  if (withTokens === null) {
+    return null
+  }
+
+  return resolveIncludePatternPath(withTokens, context)
+}
+
+export function limitIncludeGlobMatches(absolutePattern: string, matches: string[]): string[] {
+  // OpenSSH glob(3) orders matches bytewise, not by locale collation.
+  const sorted = matches.sort(compareCodePoints)
+  if (sorted.length > MAX_INCLUDE_GLOB_MATCHES) {
+    console.warn(
+      `[ssh] Include pattern "${absolutePattern}" matched ${sorted.length} files; processing first ${MAX_INCLUDE_GLOB_MATCHES}`
+    )
+    return sorted.slice(0, MAX_INCLUDE_GLOB_MATCHES)
+  }
+  return sorted
 }
 
 function expandEnvironmentVariables(input: string): string | null {
@@ -239,7 +253,7 @@ function resolveIncludePatternPath(input: string, context: IncludeExpansionConte
   return pathApi.normalize(pathApi.join(context.rootDir, input))
 }
 
-function hasGlobPattern(input: string): boolean {
+export function hasGlobPattern(input: string): boolean {
   return /[*?[]/.test(input)
 }
 
@@ -253,21 +267,24 @@ function getCanonicalPath(filePath: string): string | null {
 
 function isReadableRegularFile(filePath: string): boolean {
   try {
-    const stats = statSync(filePath)
-    if (!stats.isFile()) {
-      console.warn(`[ssh] Skipping SSH config include "${filePath}": not a regular file`)
-      return false
-    }
-    if (stats.size > MAX_INCLUDE_FILE_BYTES) {
-      console.warn(
-        `[ssh] Skipping SSH config include "${filePath}": size ${stats.size} exceeds ${MAX_INCLUDE_FILE_BYTES} bytes`
-      )
-      return false
-    }
-    return true
+    return isIncludableFileStats(filePath, statSync(filePath))
   } catch {
     return false
   }
+}
+
+export function isIncludableFileStats(filePath: string, stats: Stats): boolean {
+  if (!stats.isFile()) {
+    console.warn(`[ssh] Skipping SSH config include "${filePath}": not a regular file`)
+    return false
+  }
+  if (stats.size > MAX_INCLUDE_FILE_BYTES) {
+    console.warn(
+      `[ssh] Skipping SSH config include "${filePath}": size ${stats.size} exceeds ${MAX_INCLUDE_FILE_BYTES} bytes`
+    )
+    return false
+  }
+  return true
 }
 
 function getCurrentUid(): string | undefined {

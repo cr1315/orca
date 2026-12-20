@@ -1,8 +1,10 @@
 import { existsSync, statSync } from 'node:fs'
+import { stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { normalizeSshConfigAlias } from '../../../shared/remote-runtime/ssh/ssh-config-alias'
 import { expandSshConfigIncludes } from './ssh-config-include-expander'
+import { expandSshConfigIncludesAsync, pathExists } from './ssh-config-include-expander-async'
 import { parseSshConfigAliasClaims, type SshConfigAliasClaims } from './ssh-config-parser'
 import { sshHostGlobRegExp } from './ssh-host-glob'
 
@@ -65,4 +67,29 @@ function loadUserSshConfigAliasClaims(): SshConfigAliasClaims | null {
 
 export function mayUserSshConfigClaimAlias(alias: string): boolean {
   return sshConfigMayClaimAlias(alias, loadUserSshConfigAliasClaims())
+}
+
+/** Event-loop twin of loadUserSshConfigAliasClaims, sharing its cache. */
+async function loadUserSshConfigAliasClaimsAsync(): Promise<SshConfigAliasClaims | null> {
+  const configPath = join(homedir(), '.ssh', 'config')
+  try {
+    if (!(await pathExists(configPath))) {
+      return null
+    }
+    const stats = await stat(configPath)
+    const key = `${stats.mtimeMs}:${stats.size}`
+    const now = Date.now()
+    if (cachedClaims?.key === key && now - cachedClaims.readAt < CLAIM_CACHE_TTL_MS) {
+      return cachedClaims.claims
+    }
+    const claims = parseSshConfigAliasClaims(await expandSshConfigIncludesAsync(configPath))
+    cachedClaims = { key, readAt: now, claims }
+    return claims
+  } catch {
+    return null
+  }
+}
+
+export async function mayUserSshConfigClaimAliasAsync(alias: string): Promise<boolean> {
+  return sshConfigMayClaimAlias(alias, await loadUserSshConfigAliasClaimsAsync())
 }

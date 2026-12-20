@@ -66,7 +66,7 @@ describe('bundled Cursor and Grok Build CLI fallback', () => {
     expect(findBundledEditorCli('grok-build', 'linux', () => true)).toBeNull()
   })
 
-  it('launches Grok Build bundle shims as Cursor for local and remote-SSH workspaces', () => {
+  it('launches Grok Build bundle shims as Cursor for local and remote-SSH workspaces', async () => {
     const grokCode = '/Applications/Grok Build.app/Contents/Resources/app/bin/code'
     const grokBuild = '/Applications/Grok Build.app/Contents/Resources/app/bin/grok-build'
     const vscodeCode = '/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code'
@@ -94,9 +94,13 @@ describe('bundled Cursor and Grok Build CLI fallback', () => {
     })
 
     expect(
-      resolveRemoteSshEditorLaunchSpec(grokBuild, '/remote/ws', SSH_TARGET, {
+      await resolveRemoteSshEditorLaunchSpec(grokBuild, '/remote/ws', SSH_TARGET, {
         platform: 'darwin',
-        fileExists: (path) => path === grokBuild
+        fileExists: (path) => path === grokBuild,
+        sshConfigHostLookup: {
+          loadConfigHosts: () => [],
+          resolvers: { config: async () => null, aliasClaimed: () => false }
+        }
       })
     ).toEqual({
       ok: true,

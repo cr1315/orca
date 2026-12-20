@@ -1,5 +1,6 @@
 import type { ExecutionHostId } from '../../execution-host/execution-host'
 import type { BuiltInEditorId } from '../../editor/launch/open-in-applications'
+import type { SshRouteField } from '../../remote-runtime/ssh/ssh-types'
 
 export type ShellOpenExternalEditorRequest = {
   path: string
@@ -21,7 +22,21 @@ export type ShellOpenPathFailureReason =
   | 'ssh-target-not-found'
   | 'ssh-target-invalid'
   | 'ssh-alias-required'
+  | 'ssh-config-host-unresolved'
   | 'remote-editor-unsupported'
+
+/** No ssh config Host reaches where Orca connects, and the endpoint alone can't say which port to use. */
+export type SshConfigHostUnresolvedResult = {
+  ok: false
+  reason: 'ssh-config-host-unresolved'
+  host: string
+  port: number
+  username: string
+} & (
+  | { cause: 'missing' }
+  | { cause: 'mismatch'; configHost: string; differences: SshRouteField[] }
+  | { cause: 'ambiguous'; configHosts: string[] }
+)
 
 export type ShellOpenLocalPathFailureReason = Extract<
   ShellOpenPathFailureReason,
@@ -36,9 +51,13 @@ export type ShellOpenExternalEditorResult =
   | { ok: true }
   | {
       ok: false
-      reason: Exclude<ShellOpenPathFailureReason, 'ssh-alias-required'>
+      reason: Exclude<
+        ShellOpenPathFailureReason,
+        'ssh-alias-required' | 'ssh-config-host-unresolved'
+      >
     }
   | { ok: false; reason: 'ssh-alias-required'; host: string; port: number }
+  | SshConfigHostUnresolvedResult
 
 /**
  * Outcome of opening a linked local file. `open-in-editor`: main did not hand the file to the OS
