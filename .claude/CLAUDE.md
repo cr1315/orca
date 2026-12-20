@@ -102,3 +102,22 @@ git push -u fork cr/pr-<topic>           # PR は cr1315:cr/pr-<topic> → stabl
 - `--tags`、`--prune-tags`、`--unshallow`、`--depth`、古いタグや古いブランチを名指しした fetch は使わない。全履歴（約 2GB）を取りに行く。
 - 万一膨らんだら、`bash .ci/slim-orca-tags.sh` で戻せる。
 - clone し直すときは `bash .ci/clone-orca-from-latest-tag.sh <dir>` を実行する（対象のディレクトリが既にあると何もせず止まる）。
+
+## この machine で重い処理を回すとき
+
+この EC2 は、RAM 15 GB に swap 16 GB が付いている。メモリが足りなくなると、kernel は処理を kill せずに swap に逃げるので、machine ごと固まる（Orca のセッションも SSM も止まり、リブートが要る）。2026-12-20 に、型チェックでこれが起きた。
+
+- 重い処理は、上限を付けて包む。上限を超えたら、その処理だけが kill される。`MemoryMax` は、その時点の空きメモリ（`free` の available）より小さくする。
+
+  ```bash
+  systemd-run --user --wait --pipe -E PATH="$PATH" -E HOME="$HOME" \
+    -p MemoryMax=<空きより小さい値> -p MemorySwapMax=0 -p WorkingDirectory="$PWD" <command>
+  ```
+
+  - Node は、cgroup の上限から heap の上限の既定値を決める（上限なしで 4.3 GB、9 GB の cgroup の中で 2.2 GB）。小さく包むと、普段は通る check が heap の不足で落ちる。そのときは `-E NODE_OPTIONS=--max-old-space-size=<MiB>` を足す。
+
+- 重い処理を 2 つ重ねない。前の実行が残っていないかを `ps` で確かめてから、次を始める。
+- 重いもの（v1.4.316 で測った値）：
+  - `pnpm check:changed`：check を 3 本並列に動かし、cgroup の peak は 11.6 GB（process 1 つで最大 4.9 GB）。包んで回す。
+  - 型チェックの `--compiler=native`（TypeScript 7 の Go の tsc）：checker を 1 つにしても、node の project だけで 8 GB を超える。使わない。
+- 軽いもの：`pnpm tc:node` / `tc:web` / `tc:cli`（bun で、cache なしでも最大 2.4 GB）、`pnpm test <file> --maxWorkers=2`（0.6 GB）、`oxlint` / `oxfmt`（0.1 GB）。
