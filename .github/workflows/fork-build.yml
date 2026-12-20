@@ -1,0 +1,351 @@
+name: Fork Unsigned Build
+
+# Personal fork only: unsigned macOS arm64 and Windows x64 builds with the qualified orcad template, kept as run artifacts. See cr1315/orca#2.
+# Dispatch-only: under a push event, node-server-tests.yml scopes the template lanes to the push diff and skips them.
+# fork-build-dispatch.yml turns pushes to cr/release into dispatches; .ci/fork-build-retry.sh re-runs unacquired macOS runners.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: fork-build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  ORCA_BACKGROUND_LAUNCH: '1'
+
+jobs:
+  # Every job reads package.json from its own checkout, so the build version lives in a commit: github.sha plus only the
+  # version bump, pushed under a ref this run owns. Every later job builds that commit; release-build-ref drops the ref.
+  identity:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.id.outputs.version }}
+      commit: ${{ steps.id.outputs.commit }}
+      ref: ${{ steps.id.outputs.ref }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: package.json
+          package-manager-cache: false
+      # <next patch>-local.<commit ms>.<sha12>: sorts after the release this source sits on (a prerelease base keeps its patch).
+      # Commit time and a fixed author make the commit, and with it the template cache key, a function of the source alone.
+      - id: id
+        shell: bash
+        env:
+          BUILD_REF: refs/fork-build/run-${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          commit=$(git rev-parse --short=12 HEAD)
+          committed_at=$(git log -1 --format=%ct HEAD)
+          version=$(COMMIT="$commit" COMMITTED_MS="${committed_at}000" node --input-type=module <<'NODE'
+          import { readFileSync, writeFileSync } from 'node:fs'
+          const { createLocalBuildVersion } = await import('./config/scripts/desktop-distribution/macos/build-mac-local.mjs')
+          const text = readFileSync('package.json', 'utf8')
+          const base = JSON.parse(text).version
+          const release = /^(\d+)\.(\d+)\.(\d+)$/.exec(base)
+          const next = release ? `${release[1]}.${release[2]}.${Number(release[3]) + 1}` : base
+          const version = createLocalBuildVersion(next, Number(process.env.COMMITTED_MS), process.env.COMMIT)
+          const field = `"version": "${base}"`
+          if (text.split(field).length !== 2) throw new Error(`package.json must hold exactly one ${field}`)
+          writeFileSync('package.json', text.replace(field, `"version": "${version}"`))
+          console.log(version)
+          NODE
+          )
+          export GIT_AUTHOR_NAME='github-actions[bot]' GIT_AUTHOR_EMAIL='41898282+github-actions[bot]@users.noreply.github.com'
+          export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME" GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
+          export GIT_AUTHOR_DATE="@$committed_at +0000" GIT_COMMITTER_DATE="@$committed_at +0000"
+          git commit --quiet --message "fork-build: $version" -- package.json
+          git push origin "HEAD:$BUILD_REF"
+          { echo "version=$version"; echo "commit=$commit"; echo "ref=$(git rev-parse HEAD)"; } >> "$GITHUB_OUTPUT"
+          echo "::notice::$version from $commit, built as $(git rev-parse --short=12 HEAD) ($BUILD_REF)"
+
+  orcad-template:
+    needs: identity
+    uses: ./.github/workflows/qualified-orcad-template.yml
+    with:
+      ref: ${{ needs.identity.outputs.ref }}
+      reuse_windows_prebuild_cache: true
+
+  release-javascript:
+    needs: identity
+    uses: ./.github/workflows/release-javascript.yml
+    with:
+      ref: ${{ needs.identity.outputs.ref }}
+      dev_build: true
+
+  build-mac:
+    needs: [identity, orcad-template, release-javascript]
+    runs-on: macos-15
+    timeout-minutes: 120
+    env:
+      JOBS: max
+      NODE_OPTIONS: --max-old-space-size=4096
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.identity.outputs.ref }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - uses: pnpm/setup@v2
+        with:
+          install: false
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: package.json
+          package-manager-cache: false
+
+      - name: Locate the pinned Node runtime cache
+        shell: bash
+        run: echo "ORCA_NODE_RUNTIME_CACHE_DIR=$HOME/Library/Caches/orca-node-runtime" >>"$GITHUB_ENV"
+
+      - name: Cache the pinned Node runtime
+        uses: actions/cache@v5
+        with:
+          path: ~/Library/Caches/orca-node-runtime
+          key: orca-node-runtime-mac-arm64-${{ hashFiles('src/shared/node-runtime/node-runtime-pin.ts') }}
+
+      - name: Resolve electron-builder download versions
+        id: eb-versions
+        shell: bash
+        run: node -p "const d = require('./package.json').devDependencies; 'versions=electron' + d.electron + '-builder' + d['electron-builder']" >> "$GITHUB_OUTPUT"
+
+      - name: Cache electron-builder downloads
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/Library/Caches/electron
+            ~/Library/Caches/electron-builder
+          key: electron-builder-mac-arm64-${{ steps.eb-versions.outputs.versions }}
+          restore-keys: |
+            electron-builder-mac-arm64-
+
+      - name: Prune stale Electron downloads
+        run: node config/scripts/electron-installation/prune-electron-download-cache.mjs
+
+      - name: Install dependencies
+        uses: nick-fields/retry@v4
+        with:
+          timeout_minutes: 10
+          max_attempts: 3
+          retry_wait_seconds: 30
+          command: pnpm install --frozen-lockfile --cpu=current,arm64
+
+      - uses: ./.github/actions/install-mobile-dependencies
+        if: needs.release-javascript.outputs.supported != 'true'
+
+      - name: Download shared JavaScript
+        if: needs.release-javascript.outputs.supported == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          name: release-javascript
+          path: .build/release-javascript
+
+      - name: Cache macOS native helpers
+        id: macos-native-helpers
+        uses: actions/cache@v5
+        with:
+          path: |
+            native/computer-use-macos/.build/release
+            native/keyboard-layout-macos/.build/release
+            native/menu-bar-macos/.build/release
+            native/notification-status-macos/.build/release
+            native/process-footprint-macos/.build/release
+            native/socket-owner-macos/.build/release
+          key: macos-native-helpers-v3-${{ hashFiles('native/*-macos/**', 'config/scripts/native-build/macos/**', 'config/scripts/native-build/posix/build-provider-exec.mjs', 'resources/build/entitlements.computer-use.mac.plist', 'resources/build/icon.icns') }}
+
+      - name: Build app
+        shell: bash
+        run: |
+          if [[ -n "$ORCA_RELEASE_JAVASCRIPT_SOURCE_SHA" ]]; then
+            node config/scripts/release/javascript-artifacts/release-javascript-artifact.mjs restore
+            pnpm run build:release:host
+          else
+            pnpm build:release
+          fi
+        env:
+          ORCA_RELEASE_JAVASCRIPT_SOURCE_SHA: ${{ needs.release-javascript.outputs.supported == 'true' && needs.release-javascript.outputs.source_sha || '' }}
+          ORCA_RELEASE_JAVASCRIPT_BUILD_IDENTITY: dev
+          ORCA_REUSE_MACOS_NATIVE_HELPERS: ${{ steps.macos-native-helpers.outputs.cache-hit == 'true' && '1' || '' }}
+          ORCA_DIAGNOSTICS_TOKEN_URL: https://orca.dev/diagnostics/token
+
+      # After the app build so nothing that cleans out/ can drop it.
+      - name: Download the orcad deployment template
+        uses: actions/download-artifact@v8
+        with:
+          name: orcad-template
+          path: out/orcad-template
+
+      # No ORCA_MAC_ADHOC/CSC_*/APPLE_*: hardened runtime, notarization and the release sign hook stay off.
+      - name: Package (unsigned, not notarized)
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON config/scripts/orcad-distribution/prebuilds/pinned-node-downloads.mjs darwin-arm64
+          node config/scripts/native-build/node-addons/ensure-native-runtime.mjs --runtime=electron
+          pnpm exec electron-builder --config config/electron-builder.config.cjs --mac dmg zip --arm64 --publish never
+        env:
+          ORCA_LOCAL_BUILD_VERSION: ${{ needs.identity.outputs.version }}
+          ORCA_BUILD_COMMIT: ${{ needs.identity.outputs.commit }}
+          ORCA_REUSE_PREPARED_NATIVE_RUNTIME: '1'
+          ORCA_REQUIRE_ORCAD_TEMPLATE: '1'
+
+      - name: Report code signature (advisory)
+        continue-on-error: true
+        run: codesign -dv --verbose=2 dist/mac-arm64/Orca.app
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: orca-mac-arm64-${{ needs.identity.outputs.version }}
+          path: dist/*.dmg
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
+
+  build-win:
+    needs: [identity, orcad-template, release-javascript]
+    runs-on: windows-2022
+    timeout-minutes: 90
+    env:
+      JOBS: max
+      NODE_OPTIONS: --max-old-space-size=4096
+    steps:
+      - name: Enable parallel checkout
+        shell: bash
+        run: |
+          git config --global checkout.workers 0
+          echo 'TrackFileAccess=false' >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.identity.outputs.ref }}
+          persist-credentials: false
+
+      - uses: pnpm/setup@v2
+        with:
+          install: false
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: package.json
+          package-manager-cache: false
+
+      - name: Resolve electron-builder download versions
+        id: eb-versions
+        shell: bash
+        run: node -p "const d = require('./package.json').devDependencies; 'versions=electron' + d.electron + '-builder' + d['electron-builder']" >> "$GITHUB_OUTPUT"
+
+      - name: Cache electron-builder downloads
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~\AppData\Local\electron\Cache
+            ~\AppData\Local\electron-builder\Cache
+          key: electron-builder-win-${{ steps.eb-versions.outputs.versions }}
+          restore-keys: |
+            electron-builder-win-
+
+      - name: Prune stale Electron downloads
+        shell: bash
+        run: node config/scripts/electron-installation/prune-electron-download-cache.mjs
+
+      - name: Install dependencies
+        uses: nick-fields/retry@v4
+        with:
+          timeout_minutes: 10
+          max_attempts: 3
+          retry_wait_seconds: 30
+          command: pnpm install --frozen-lockfile
+
+      - uses: ./.github/actions/install-mobile-dependencies
+        if: needs.release-javascript.outputs.supported != 'true'
+
+      - name: Download shared JavaScript
+        if: needs.release-javascript.outputs.supported == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          name: release-javascript
+          path: .build/release-javascript
+
+      - name: Build app
+        shell: bash
+        run: |
+          if [[ -n "$ORCA_RELEASE_JAVASCRIPT_SOURCE_SHA" ]]; then
+            node config/scripts/release/javascript-artifacts/release-javascript-artifact.mjs restore
+            pnpm run build:release:host
+          else
+            pnpm build:release
+          fi
+        env:
+          ORCA_RELEASE_JAVASCRIPT_SOURCE_SHA: ${{ needs.release-javascript.outputs.supported == 'true' && needs.release-javascript.outputs.source_sha || '' }}
+          ORCA_RELEASE_JAVASCRIPT_BUILD_IDENTITY: dev
+          ORCA_DIAGNOSTICS_TOKEN_URL: https://orca.dev/diagnostics/token
+
+      - name: Download the orcad deployment template
+        uses: actions/download-artifact@v8
+        with:
+          name: orcad-template
+          path: out/orcad-template
+
+      # No ORCA_WIN_* channel flag: that would retarget publishing to stablyai/orca-<channel>.
+      - name: Package (unsigned)
+        shell: pwsh
+        run: |
+          node config/scripts/native-build/node-addons/ensure-native-runtime.mjs --runtime=electron
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm exec electron-builder --config config/electron-builder.config.cjs --win --publish never
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        env:
+          ORCA_LOCAL_BUILD_VERSION: ${{ needs.identity.outputs.version }}
+          ORCA_BUILD_COMMIT: ${{ needs.identity.outputs.commit }}
+          ORCA_REUSE_PREPARED_NATIVE_RUNTIME: '1'
+          ORCA_REQUIRE_ORCAD_TEMPLATE: '1'
+
+      - name: Validate staged Windows artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          for required in orca-windows-setup.exe orca-windows-setup.exe.blockmap latest.yml; do
+            if [[ ! -s "dist/$required" ]]; then
+              echo "::error::Missing or empty Windows artifact: $required"
+              exit 1
+            fi
+          done
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: orca-windows-x64-${{ needs.identity.outputs.version }}
+          path: dist/orca-windows-setup.exe
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
+
+  # A failure keeps the ref so "Re-run failed jobs" can still check the commit out; that re-run ends here as well.
+  release-build-ref:
+    needs: [identity, orcad-template, release-javascript, build-mac, build-win]
+    if: always() && needs.identity.result == 'success' && !contains(needs.*.result, 'failure')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_REF: fork-build/run-${{ github.run_id }}
+        run: |
+          if ! out=$(gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/$BUILD_REF" 2>&1); then
+            grep -q 'Reference does not exist' <<<"$out" || { echo "$out"; exit 1; }
+          fi
