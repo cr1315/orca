@@ -1,6 +1,7 @@
 #!/bin/zsh
 # Install an unsigned fork build (or the official release) of Orca into /Applications on Apple Silicon macOS.
 # The current /Applications/Orca.app and the profile are backed up first; --rollback restores the latest official backup.
+# Backups are kept as Orca.app.bak, which macOS does not treat as an app, so Launchpad and Spotlight never offer them.
 # See cr1315/orca#2.
 #
 #   install-orca-macos.zsh --tag <tag>        fork Release asset orca-macos-arm64.dmg (public; no auth)
@@ -9,6 +10,7 @@
 #   install-orca-macos.zsh --official         latest official release from stablyai/orca
 #   install-orca-macos.zsh --rollback         restore the newest backed-up official Orca.app
 #   --no-profile-backup                       skip copying ~/Library/Application Support/orca
+#   --launch                                  open /Applications/Orca.app when done
 set -euo pipefail
 
 FORK_REPO=cr1315/orca
@@ -16,17 +18,20 @@ OFFICIAL_REPO=stablyai/orca
 APP=/Applications/Orca.app
 PROFILE="$HOME/Library/Application Support/orca"
 BACKUPS="$HOME/OrcaBackups"
+BACKUP_APP=Orca.app.bak
+LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 DMG_ASSET=orca-macos-arm64.dmg
 
 die() { print -u2 -- "error: $*"; exit 1; }
 info() { print -- "==> $*"; }
 
-mode="" arg="" backup_profile=1
+mode="" arg="" backup_profile=1 launch=0
 while (( $# )); do
   case "$1" in
     --tag|--run|--dmg) mode=${1#--}; arg=${2:-}; [[ -n $arg ]] || die "$1 needs a value"; shift 2 ;;
     --official|--rollback) mode=${1#--}; shift ;;
     --no-profile-backup) backup_profile=0; shift ;;
+    --launch) launch=1; shift ;;
     *) die "unknown argument: $1" ;;
   esac
 done
@@ -47,8 +52,10 @@ backup_current() {
   local dest="$BACKUPS/$(date +%Y%m%d-%H%M%S)"
   mkdir -p "$dest"
   if [[ -d $APP ]]; then
-    info "Backing up $APP ($(app_version $APP)) to $dest/Orca.app"
-    mv "$APP" "$dest/Orca.app"
+    info "Backing up $APP ($(app_version $APP)) to $dest/$BACKUP_APP"
+    # Unregister before the move, so LaunchServices does not keep the backup as an Orca it can open.
+    "$LSREGISTER" -u "$APP" 2>/dev/null || true
+    mv "$APP" "$dest/$BACKUP_APP"
   fi
   if (( backup_profile )) && [[ -d $PROFILE ]]; then
     info "Backing up the profile ($(du -sh "$PROFILE" | cut -f1)) to $dest/profile"
@@ -83,6 +90,7 @@ install_dmg() {
   rmdir "$mnt" 2>/dev/null || true
   # Unsigned and not notarized: drop quarantine so Gatekeeper does not reject it as damaged.
   xattr -dr com.apple.quarantine "$APP" 2>/dev/null || true
+  "$LSREGISTER" -f "$APP" 2>/dev/null || true
   info "Installed $(app_version $APP)"
   codesign -dv "$APP" 2>&1 | grep -E '^(Identifier|Signature|TeamIdentifier)=' || true
 }
@@ -124,7 +132,7 @@ case $mode in
     # Newest backup whose version is an official release (fork builds carry a -local suffix).
     pick=""
     for d in "$BACKUPS"/*(N/On); do
-      if [[ -d $d/Orca.app && $(app_version "$d/Orca.app") != *-local* ]]; then
+      if [[ -d $d/$BACKUP_APP && $(app_version "$d/$BACKUP_APP") != *-local* ]]; then
         pick=$d
         break
       fi
@@ -133,10 +141,17 @@ case $mode in
     backup_profile=0
     require_orca_quit
     backup_current
-    info "Restoring $(app_version "$pick/Orca.app") from $pick"
-    ditto "$pick/Orca.app" "$APP"
+    info "Restoring $(app_version "$pick/$BACKUP_APP") from $pick"
+    ditto "$pick/$BACKUP_APP" "$APP"
+    "$LSREGISTER" -f "$APP" 2>/dev/null || true
     info "The profile is left as is; its backup from that install is $pick/profile"
     ;;
 esac
 
 info "Done. Before connecting a host, set Settings > Updates to off while on a fork build, and back to on after rollback."
+# Opening by path, not by name, so a stray copy elsewhere can never be the one that starts.
+if (( launch )); then
+  open "$APP"
+else
+  info "Start it with: open $APP"
+fi
