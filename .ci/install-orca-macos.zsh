@@ -1,7 +1,9 @@
 #!/bin/zsh
 # Install an unsigned fork build (or the official release) of Orca into /Applications on Apple Silicon macOS.
 # The current /Applications/Orca.app and the profile are backed up first; --rollback restores the latest official backup.
-# Backups are kept as Orca.app.bak, which macOS does not treat as an app, so Launchpad and Spotlight never offer them.
+# Launchpad lists backups too (even as Orca.app.bak), so Orca is only ever started by path.
+# Afterwards Orca is started and every SSH server it manages is force-updated to the build it bundles;
+# terminals survive that restart, but chats on those servers lose their current turn.
 # See cr1315/orca#2.
 #
 #   install-orca-macos.zsh --tag <tag>        fork Release asset orca-macos-arm64.dmg (public; no auth)
@@ -10,7 +12,7 @@
 #   install-orca-macos.zsh --official         latest official release from stablyai/orca
 #   install-orca-macos.zsh --rollback         restore the newest backed-up official Orca.app
 #   --no-profile-backup                       skip copying ~/Library/Application Support/orca
-#   --launch                                  open /Applications/Orca.app when done
+#   --no-launch                               only install; do not start Orca or update its servers
 set -euo pipefail
 
 FORK_REPO=cr1315/orca
@@ -25,13 +27,13 @@ DMG_ASSET=orca-macos-arm64.dmg
 die() { print -u2 -- "error: $*"; exit 1; }
 info() { print -- "==> $*"; }
 
-mode="" arg="" backup_profile=1 launch=0
+mode="" arg="" backup_profile=1 launch=1 update_servers=1
 while (( $# )); do
   case "$1" in
     --tag|--run|--dmg) mode=${1#--}; arg=${2:-}; [[ -n $arg ]] || die "$1 needs a value"; shift 2 ;;
     --official|--rollback) mode=${1#--}; shift ;;
     --no-profile-backup) backup_profile=0; shift ;;
-    --launch) launch=1; shift ;;
+    --no-launch) launch=0; shift ;;
     *) die "unknown argument: $1" ;;
   esac
 done
@@ -139,6 +141,8 @@ case $mode in
     done
     [[ -n $pick ]] || die "no backed-up official Orca.app under $BACKUPS; use --official instead"
     backup_profile=0
+    # Forcing would push this older app's server over the newer one the host runs.
+    update_servers=0
     require_orca_quit
     backup_current
     info "Restoring $(app_version "$pick/$BACKUP_APP") from $pick"
@@ -148,10 +152,38 @@ case $mode in
     ;;
 esac
 
+# The CLI inside the new bundle launches that bundle by path and asks it to update, so Orca must run first.
+# ORCA_CLI_COMMAND (set in Orca terminals) would hand the call to another install's CLI.
+orca_cli() { env -u ORCA_CLI_COMMAND "$APP/Contents/Resources/bin/orca" "$@"; }
+
+update_managed_servers() {
+  local ids id failed=0
+  orca_cli environment list --json >"$work/environments.json" || return 1
+  ids=$(osascript -l JavaScript -e 'function run(argv) {
+    ObjC.import("Foundation")
+    const text = $.NSString.stringWithContentsOfFileEncodingError(argv[0], $.NSUTF8StringEncoding, null).js
+    return JSON.parse(text).result.environments
+      .filter((e) => e.orcadDeployment && e.orcadDeployment.kind !== "wsl")
+      .map((e) => e.id).join("\n")
+  }' "$work/environments.json")
+  [[ -n $ids ]] || { info "No SSH servers managed by Orca"; return 0; }
+  for id in ${(f)ids}; do
+    info "Updating server $id"
+    orca_cli environment update --environment "$id" --force --yes || { print -u2 -- "warning: server $id was not updated"; failed=1; }
+  done
+  return $failed
+}
+
 info "Done. Before connecting a host, set Settings > Updates to off while on a fork build, and back to on after rollback."
-# Opening by path, not by name, so a stray copy elsewhere can never be the one that starts.
-if (( launch )); then
-  open "$APP"
-else
+if (( ! launch )); then
   info "Start it with: open $APP"
+  exit 0
 fi
+info "Starting $APP"
+orca_cli open >/dev/null
+rc=0
+if (( update_servers )); then
+  update_managed_servers || rc=1
+fi
+open "$APP"
+exit $rc
